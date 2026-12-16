@@ -1,0 +1,6 @@
+{
+  "name": "ParkGrid",
+  "description": "Smart multi-spot parking reservation platform implementing the NYIT CSCI-380 Parking Reservation architecture with real-time Firestore spot locking, Google Sign-In, guest checkout, e-receipts, and 1-hour cancellation rules.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

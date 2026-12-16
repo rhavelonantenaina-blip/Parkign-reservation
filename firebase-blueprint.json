@@ -1,0 +1,563 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile storing private contact details separate from public spot locks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified email address",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Optional contact phone number",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Garage": {
+      "title": "Garage",
+      "description": "Managed parking facility published to the client map, Ariary price filters, and 30-spot reservation grid.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique garage slug ID",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Public garage title",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "city": {
+          "type": "string",
+          "description": "District or postal city label",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "address": {
+          "type": "string",
+          "description": "Street address",
+          "minLength": 4,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "description": "Facility usage category",
+          "enum": ["campus", "garage", "airport", "hotel", "valet"]
+        },
+        "latitude": {
+          "type": "number",
+          "description": "WGS84 latitude coordinate"
+        },
+        "longitude": {
+          "type": "number",
+          "description": "WGS84 longitude coordinate"
+        },
+        "hourlyRate": {
+          "type": "number",
+          "description": "Hourly rate in Ariary (MGA)"
+        },
+        "totalSpots": {
+          "type": "integer",
+          "description": "Fixed 30 numbered parking stalls"
+        },
+        "evChargers": {
+          "type": "boolean",
+          "description": "EV charging availability flag"
+        },
+        "covered": {
+          "type": "boolean",
+          "description": "Covered shelter flag"
+        },
+        "hours": {
+          "type": "string",
+          "description": "Opening hours string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "descriptionFr": {
+          "type": "string",
+          "description": "French site description",
+          "minLength": 4,
+          "maxLength": 300
+        },
+        "descriptionEn": {
+          "type": "string",
+          "description": "English site description",
+          "minLength": 4,
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "description": "Publication state controlling client visibility",
+          "enum": ["active", "maintenance"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Backoffice creator Firebase UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "city",
+        "address",
+        "category",
+        "latitude",
+        "longitude",
+        "hourlyRate",
+        "totalSpots",
+        "evChargers",
+        "covered",
+        "hours",
+        "descriptionFr",
+        "descriptionEn",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffAccount": {
+      "title": "StaffAccount",
+      "description": "Role-based access control record for SuperAdmins, Admins, and Parking Agents managed in the isolated backoffice.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Normalized email key document ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "description": "Authorized staff email (lowercase)",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "authUid": {
+          "type": "string",
+          "description": "Optional bound Firebase Auth UID provisioned by SuperAdmin",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Staff full name",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact phone number",
+          "maxLength": 24
+        },
+        "role": {
+          "type": "string",
+          "description": "RBAC privilege tier",
+          "enum": ["superadmin", "admin", "agent_parking"]
+        },
+        "assignedGarageId": {
+          "type": "string",
+          "description": "Assigned garage ID or empty string for all sites",
+          "maxLength": 64
+        },
+        "badgeCode": {
+          "type": "string",
+          "description": "Human-readable staff badge code",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "shiftLabel": {
+          "type": "string",
+          "description": "Work shift schedule",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "description": "Access grant status",
+          "enum": ["active", "suspended"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Creator Firebase UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "fullName",
+        "phone",
+        "role",
+        "assignedGarageId",
+        "badgeCode",
+        "shiftLabel",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Parking reservation containing 1 to 3 simultaneously booked spots, pricing, payment summary, and lifecycle status.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Reservation document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "confirmationCode": {
+          "type": "string",
+          "description": "Unique e-receipt confirmation code",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^PRK-[A-Z0-9]+$"
+        },
+        "garageId": {
+          "type": "string",
+          "description": "Referenced parking garage identifier",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "garageName": {
+          "type": "string",
+          "description": "Human-readable garage name",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "reservationDate": {
+          "type": "string",
+          "description": "Booking date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "spots": {
+          "type": "array",
+          "description": "Bounded array of 1 to 3 reserved spots with 30-minute time slot indices (0..47)"
+        },
+        "totalHours": {
+          "type": "number",
+          "description": "Total spot-hours booked"
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total MGA amount charged"
+        },
+        "paymentSummary": {
+          "type": "object",
+          "description": "Tokenized non-sensitive payment receipt summary (cardholderName, last4, expiry, receiptEmail)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Reservation lifecycle status",
+          "enum": ["active", "cancelled", "completed"]
+        },
+        "smsReminder": {
+          "type": "object",
+          "description": "Automatic SMS reminder configuration 15 minutes before reservation expiration (enabled, phoneNumber, leadMinutes, status, sentAtIso)"
+        },
+        "validatedBy": {
+          "type": "object",
+          "description": "Backoffice staff member who validated/completed or released the reservation (uid, email, name, role)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "confirmationCode",
+        "garageId",
+        "garageName",
+        "reservationDate",
+        "spots",
+        "totalHours",
+        "totalAmount",
+        "paymentSummary",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpotLock": {
+      "title": "SpotLock",
+      "description": "Non-PII real-time spot occupancy lock enabling live conflict detection across all users without exposing user PII.",
+      "type": "object",
+      "properties": {
+        "lockId": {
+          "type": "string",
+          "description": "Unique spot lock ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reservationId": {
+          "type": "string",
+          "description": "Parent reservation document ID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "garageId": {
+          "type": "string",
+          "description": "Garage identifier",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reservationDate": {
+          "type": "string",
+          "description": "Date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "spotNumber": {
+          "type": "integer",
+          "description": "Parking stall number from 1 to 30"
+        },
+        "startSlot": {
+          "type": "integer",
+          "description": "Start 30-min slot index (0..46)"
+        },
+        "endSlot": {
+          "type": "integer",
+          "description": "End 30-min slot index (1..47)"
+        },
+        "status": {
+          "type": "string",
+          "description": "Occupancy lock status",
+          "enum": ["reserved", "released"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp"
+        }
+      },
+      "required": [
+        "lockId",
+        "reservationId",
+        "userId",
+        "garageId",
+        "reservationDate",
+        "spotNumber",
+        "startSlot",
+        "endSlot",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable backoffice security and operational audit trail recording privileged actions.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique audit entry ID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the staff member performing the action",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "description": "Email of the staff member performing the action",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "description": "RBAC role at action time",
+          "enum": ["superadmin", "admin", "agent_parking"]
+        },
+        "action": {
+          "type": "string",
+          "description": "Action identifier",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "targetType": {
+          "type": "string",
+          "description": "Affected resource category",
+          "enum": ["staff", "garage", "reservation", "session"]
+        },
+        "targetId": {
+          "type": "string",
+          "description": "Target document or entity identifier",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "details": {
+          "type": "string",
+          "description": "Human-readable non-sensitive summary of the event",
+          "minLength": 2,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "actorUid",
+        "actorEmail",
+        "actorRole",
+        "action",
+        "targetType",
+        "targetId",
+        "details",
+        "createdAt"
+      ]
+    },
+    "BackofficeBootstrap": {
+      "title": "BackofficeBootstrap",
+      "description": "One-time initialization lock recording when initial SuperAdmin and Admin accounts were registered in Firestore.",
+      "type": "object",
+      "properties": {
+        "claimedByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the founding SuperAdmin",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "claimedByEmail": {
+          "type": "string",
+          "description": "Email of the founding SuperAdmin",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        }
+      },
+      "required": ["claimedByUid", "claimedByEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile documents holding PII"
+    },
+    "/garages/{garageId}": {
+      "schema": { "$ref": "#/entities/Garage" },
+      "description": "Backoffice-managed parking facilities driving the public client map and reservation grid"
+    },
+    "/staffAccounts/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffAccount" },
+      "description": "SuperAdmin, Admin, and Parking Agent RBAC assignments keyed by normalized email"
+    },
+    "/reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Owner & Backoffice parking reservations with up to 3 spots and payment summary"
+    },
+    "/spotLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/SpotLock" },
+      "description": "Non-PII spot occupancy locks atomically linked to parent reservations"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only backoffice security audit trail readable by Admins and SuperAdmins"
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/BackofficeBootstrap" },
+      "description": "One-time Backoffice database bootstrap lock"
+    }
+  }
+}

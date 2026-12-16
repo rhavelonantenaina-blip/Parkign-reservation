@@ -1,0 +1,562 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticatedAccount() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticatedAccount() && request.auth.uid == uid;
+    }
+
+    function hasAuthEmail() {
+      return 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3;
+    }
+
+    function authEmailKey() {
+      return request.auth.token.email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerifiedUser()
+        && hasAuthEmail()
+        && request.auth.token.email.lower() in [
+          'rhavelonantenaina@gmail.com',
+          'belhardo@gmail.com',
+          'belhardor@gmail.com'
+        ];
+    }
+
+    function isStaffDocActive(data) {
+      return data.status == 'active'
+        && (
+          (isVerifiedUser() && (!('authUid' in data) || data.authUid == '' || data.authUid == request.auth.uid))
+          ||
+          (isAuthenticatedAccount() && ('authUid' in data) && data.authUid == request.auth.uid)
+        );
+    }
+
+    function hasActiveStaffRole(allowedRoles) {
+      return isAuthenticatedAccount()
+        && hasAuthEmail()
+        && exists(/databases/$(database)/documents/staffAccounts/$(authEmailKey()))
+        && isStaffDocActive(get(/databases/$(database)/documents/staffAccounts/$(authEmailKey())).data)
+        && get(/databases/$(database)/documents/staffAccounts/$(authEmailKey())).data.role in allowedRoles;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || hasActiveStaffRole(['superadmin']);
+    }
+
+    function isBackofficeAdmin() {
+      return isSuperAdmin() || hasActiveStaffRole(['admin']);
+    }
+
+    function isAnyStaff() {
+      return isBackofficeAdmin() || hasActiveStaffRole(['agent_parking']);
+    }
+
+    function isAssignedAgent(garageId) {
+      return hasActiveStaffRole(['agent_parking'])
+        && (
+          get(/databases/$(database)/documents/staffAccounts/$(authEmailKey())).data.assignedGarageId == ''
+          || get(/databases/$(database)/documents/staffAccounts/$(authEmailKey())).data.assignedGarageId == garageId
+        );
+    }
+
+    function isStrictlyAssignedAgent(garageId) {
+      return hasActiveStaffRole(['agent_parking'])
+        && get(/databases/$(database)/documents/staffAccounts/$(authEmailKey())).data.assignedGarageId == garageId;
+    }
+
+    function isFirstRunBootstrapBatch() {
+      return isAuthenticatedAccount()
+        && !exists(/databases/$(database)/documents/system/backofficeInit)
+        && existsAfter(/databases/$(database)/documents/system/backofficeInit)
+        && getAfter(/databases/$(database)/documents/system/backofficeInit).data.claimedByUid == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phoneNumber', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 24))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGarage(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'city', 'address', 'category', 'latitude', 'longitude',
+          'hourlyRate', 'totalSpots', 'evChargers', 'covered', 'hours',
+          'descriptionFr', 'descriptionEn', 'status', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'city', 'address', 'category', 'latitude', 'longitude',
+          'hourlyRate', 'totalSpots', 'evChargers', 'covered', 'hours',
+          'descriptionFr', 'descriptionEn', 'status', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.address is string && data.address.size() >= 4 && data.address.size() <= 160
+        && data.category in ['campus', 'garage', 'airport', 'hotel', 'valet']
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.hourlyRate is number && data.hourlyRate >= 500 && data.hourlyRate <= 50000
+        && data.totalSpots is int && data.totalSpots == 30
+        && data.evChargers is bool
+        && data.covered is bool
+        && data.hours is string && data.hours.size() >= 2 && data.hours.size() <= 40
+        && data.descriptionFr is string && data.descriptionFr.size() >= 4 && data.descriptionFr.size() <= 300
+        && data.descriptionEn is string && data.descriptionEn.size() >= 4 && data.descriptionEn.size() <= 300
+        && data.status in ['active', 'maintenance']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffAccount(data) {
+      return data.keys().hasAll([
+          'id', 'email', 'fullName', 'phone', 'role', 'assignedGarageId',
+          'badgeCode', 'shiftLabel', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'email', 'authUid', 'fullName', 'phone', 'role', 'assignedGarageId',
+          'badgeCode', 'shiftLabel', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id.matches('^[a-z0-9_\\-]+$')
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.email == data.email.lower()
+        && data.id == data.email.replace('[^a-z0-9_\\-]', '_')
+        && (!('authUid' in data) || (data.authUid is string && data.authUid.size() <= 128 && (data.authUid == '' || isValidId(data.authUid))))
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.phone is string && data.phone.size() <= 24
+        && data.role in ['superadmin', 'admin', 'agent_parking']
+        && data.assignedGarageId is string && data.assignedGarageId.size() <= 64
+        && (data.assignedGarageId == '' || isValidId(data.assignedGarageId))
+        && data.badgeCode is string && data.badgeCode.size() >= 3 && data.badgeCode.size() <= 24
+        && data.badgeCode.matches('^[A-Z0-9\\-]+$')
+        && data.shiftLabel is string && data.shiftLabel.size() >= 2 && data.shiftLabel.size() <= 40
+        && data.status in ['active', 'suspended']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'actorUid', 'actorEmail', 'actorRole', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120
+        && data.actorRole in ['superadmin', 'admin', 'agent_parking']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 64
+        && data.targetType in ['staff', 'garage', 'reservation', 'session']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.details is string && data.details.size() >= 2 && data.details.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSpotEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['spotNumber', 'startSlot', 'endSlot'])
+        && entry.keys().hasOnly(['spotNumber', 'startSlot', 'endSlot'])
+        && entry.spotNumber is int && entry.spotNumber >= 1 && entry.spotNumber <= 30
+        && entry.startSlot is int && entry.startSlot >= 0 && entry.startSlot <= 46
+        && entry.endSlot is int && entry.endSlot > entry.startSlot && entry.endSlot <= 47;
+    }
+
+    function isValidPaymentSummary(summary) {
+      return summary is map
+        && summary.keys().hasAll(['cardholderName', 'last4', 'expiry', 'receiptEmail'])
+        && summary.keys().hasOnly(['cardholderName', 'last4', 'expiry', 'receiptEmail'])
+        && summary.cardholderName is string && summary.cardholderName.size() >= 2 && summary.cardholderName.size() <= 80
+        && summary.last4 is string && summary.last4.size() == 4 && summary.last4.matches('^\\d{4}$')
+        && summary.expiry is string && summary.expiry.size() == 4 && summary.expiry.matches('^\\d{4}$')
+        && summary.receiptEmail is string && summary.receiptEmail.size() >= 3 && summary.receiptEmail.size() <= 120;
+    }
+
+    function isValidSmsReminder(reminder) {
+      return reminder is map
+        && reminder.keys().hasAll(['enabled', 'phoneNumber', 'leadMinutes', 'status', 'sentAtIso'])
+        && reminder.keys().hasOnly(['enabled', 'phoneNumber', 'leadMinutes', 'status', 'sentAtIso'])
+        && reminder.enabled is bool
+        && reminder.phoneNumber is string && reminder.phoneNumber.size() <= 20
+        && (
+          !reminder.enabled
+          || (reminder.phoneNumber.size() >= 8 && reminder.phoneNumber.matches('^((03[23478]\\d{7})|(\\+[1-9]\\d{7,14}))$'))
+        )
+        && reminder.leadMinutes is int && reminder.leadMinutes == 15
+        && reminder.status in ['disabled', 'scheduled', 'sent']
+        && (reminder.enabled || reminder.status == 'disabled')
+        && (!reminder.enabled || reminder.status in ['scheduled', 'sent'])
+        && reminder.sentAtIso is string && reminder.sentAtIso.size() <= 40;
+    }
+
+    function isValidValidationMeta(meta) {
+      return meta is map
+        && meta.keys().hasAll(['uid', 'email', 'name', 'role'])
+        && meta.keys().hasOnly(['uid', 'email', 'name', 'role'])
+        && isValidId(meta.uid)
+        && meta.email is string && meta.email.size() >= 3 && meta.email.size() <= 120
+        && meta.name is string && meta.name.size() >= 1 && meta.name.size() <= 80
+        && meta.role in ['superadmin', 'admin', 'agent_parking'];
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'confirmationCode', 'garageId', 'garageName',
+          'reservationDate', 'spots', 'totalHours', 'totalAmount',
+          'paymentSummary', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'confirmationCode', 'garageId', 'garageName',
+          'reservationDate', 'spots', 'totalHours', 'totalAmount',
+          'paymentSummary', 'status', 'smsReminder', 'validatedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.confirmationCode is string
+        && data.confirmationCode.size() >= 6 && data.confirmationCode.size() <= 20
+        && data.confirmationCode.matches('^PRK-[A-Z0-9]+$')
+        && isValidId(data.garageId)
+        && data.garageId.size() <= 64
+        && data.garageName is string && data.garageName.size() >= 1 && data.garageName.size() <= 100
+        && data.reservationDate is string && data.reservationDate.size() == 10
+        && data.reservationDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.spots is list && data.spots.size() >= 1 && data.spots.size() <= 3
+        && isValidSpotEntry(data.spots[0])
+        && (data.spots.size() < 2 || isValidSpotEntry(data.spots[1]))
+        && (data.spots.size() < 3 || isValidSpotEntry(data.spots[2]))
+        && data.totalHours is number && data.totalHours >= 0.5 && data.totalHours <= 72
+        && data.totalAmount is number && data.totalAmount >= 100 && data.totalAmount <= 2000000
+        && isValidPaymentSummary(data.paymentSummary)
+        && data.status in ['active', 'cancelled', 'completed']
+        && (!('smsReminder' in data) || isValidSmsReminder(data.smsReminder))
+        && (!('validatedBy' in data) || isValidValidationMeta(data.validatedBy))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpotLock(data) {
+      return data.keys().hasAll([
+          'lockId', 'reservationId', 'userId', 'garageId', 'reservationDate',
+          'spotNumber', 'startSlot', 'endSlot', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'lockId', 'reservationId', 'userId', 'garageId', 'reservationDate',
+          'spotNumber', 'startSlot', 'endSlot', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.lockId)
+        && isValidId(data.reservationId)
+        && isValidId(data.userId)
+        && isValidId(data.garageId)
+        && data.garageId.size() <= 64
+        && data.reservationDate is string && data.reservationDate.size() == 10
+        && data.reservationDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.spotNumber is int && data.spotNumber >= 1 && data.spotNumber <= 30
+        && data.startSlot is int && data.startSlot >= 0 && data.startSlot <= 46
+        && data.endSlot is int && data.endSlot > data.startSlot && data.endSlot <= 47
+        && data.status in ['reserved', 'released']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /garages/{garageId} {
+      allow get: if isValidId(garageId)
+        && (resource == null || resource.data.status in ['active', 'maintenance']);
+      allow list: if resource.data.status in ['active', 'maintenance'];
+      allow create: if isValidId(garageId)
+        && (isBackofficeAdmin() || isStrictlyAssignedAgent(garageId))
+        && isValidGarage(incoming())
+        && incoming().id == garageId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(garageId)
+        && isValidGarage(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isBackofficeAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'city', 'address', 'category', 'latitude', 'longitude',
+              'hourlyRate', 'evChargers', 'covered', 'hours',
+              'descriptionFr', 'descriptionEn', 'status', 'updatedAt'
+            ]))
+          ||
+          (isAssignedAgent(garageId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(garageId) && isSuperAdmin();
+    }
+
+    match /staffAccounts/{staffId} {
+      allow get: if isValidId(staffId)
+        && (
+          isBackofficeAdmin()
+          || (isAuthenticatedAccount()
+              && hasAuthEmail()
+              && staffId == authEmailKey()
+              && (resource == null
+                  || isVerifiedUser()
+                  || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)))
+        );
+      allow list: if isBackofficeAdmin();
+      allow create: if isValidId(staffId)
+        && isValidStaffAccount(incoming())
+        && incoming().id == staffId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBackofficeAdmin() && (isSuperAdmin() || incoming().role == 'agent_parking'))
+          ||
+          (isFirstRunBootstrapBatch()
+            && hasAuthEmail()
+            && staffId == authEmailKey()
+            && incoming().role == 'superadmin'
+            && incoming().status == 'active'
+            && 'authUid' in incoming()
+            && incoming().authUid == request.auth.uid)
+        );
+      allow update: if isValidId(staffId)
+        && isBackofficeAdmin()
+        && isValidStaffAccount(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authUid', 'fullName', 'phone', 'role', 'assignedGarageId',
+          'badgeCode', 'shiftLabel', 'status', 'updatedAt'
+        ])
+        && (!hasAuthEmail() || !(staffId == authEmailKey() && (incoming().status != 'active' || incoming().role != existing().role)))
+        && (isSuperAdmin() || (existing().role == 'agent_parking' && incoming().role == 'agent_parking'));
+      allow delete: if isValidId(staffId)
+        && isBackofficeAdmin()
+        && (!hasAuthEmail() || staffId != authEmailKey())
+        && (isSuperAdmin() || existing().role == 'agent_parking');
+    }
+
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId)
+        && isAuthenticatedAccount()
+        && (existing().userId == request.auth.uid || isBackofficeAdmin() || isAssignedAgent(existing().garageId));
+      allow list: if isAuthenticatedAccount()
+        && (resource.data.userId == request.auth.uid || isBackofficeAdmin() || isAssignedAgent(resource.data.garageId));
+      allow create: if isValidId(reservationId)
+        && isAuthenticatedAccount()
+        && isValidReservation(incoming())
+        && incoming().id == reservationId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reservationId)
+        && isAuthenticatedAccount()
+        && isValidReservation(incoming())
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().confirmationCode == existing().confirmationCode
+        && incoming().garageId == existing().garageId
+        && incoming().garageName == existing().garageName
+        && incoming().reservationDate == existing().reservationDate
+        && incoming().paymentSummary == existing().paymentSummary
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner extends reservation duration / updates spots (and resets SMS reminder schedule)
+          (existing().userId == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['spots', 'totalHours', 'totalAmount', 'smsReminder', 'updatedAt']))
+          ||
+          // Action 2: Owner cancels active reservation
+          (existing().userId == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'cancelled'
+            && incoming().spots == existing().spots
+            && incoming().totalHours == existing().totalHours
+            && incoming().totalAmount == existing().totalAmount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action 3: Backoffice Admin updates lifecycle status
+          (isBackofficeAdmin()
+            && incoming().spots == existing().spots
+            && incoming().totalHours == existing().totalHours
+            && incoming().totalAmount == existing().totalAmount
+            && (!('validatedBy' in incoming()) || incoming().validatedBy.uid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatedBy', 'updatedAt']))
+          ||
+          // Action 4: Owner configures T-15 min SMS reminder or records reminder dispatch
+          (existing().userId == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'active'
+            && incoming().spots == existing().spots
+            && incoming().totalHours == existing().totalHours
+            && incoming().totalAmount == existing().totalAmount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['smsReminder', 'updatedAt']))
+          ||
+          // Action 5: Assigned Parking Agent completes active reservation upon vehicle exit
+          (isAssignedAgent(existing().garageId)
+            && existing().status == 'active'
+            && incoming().status == 'completed'
+            && incoming().spots == existing().spots
+            && incoming().totalHours == existing().totalHours
+            && incoming().totalAmount == existing().totalAmount
+            && (!('validatedBy' in incoming()) || incoming().validatedBy.uid == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'validatedBy', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /spotLocks/{lockId} {
+      allow get: if isValidId(lockId)
+        && (resource == null || resource.data.status in ['reserved', 'released']);
+      allow list: if resource.data.status == 'reserved' || isAnyStaff();
+      allow create: if isValidId(lockId)
+        && isAuthenticatedAccount()
+        && isValidSpotLock(incoming())
+        && incoming().lockId == lockId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'reserved'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/reservations/$(incoming().reservationId))
+        && getAfter(/databases/$(database)/documents/reservations/$(incoming().reservationId)).data.userId == request.auth.uid;
+      allow update: if isValidId(lockId)
+        && isAuthenticatedAccount()
+        && isValidSpotLock(incoming())
+        && existing().status == 'reserved'
+        && incoming().lockId == existing().lockId
+        && incoming().reservationId == existing().reservationId
+        && incoming().userId == existing().userId
+        && incoming().garageId == existing().garageId
+        && incoming().reservationDate == existing().reservationDate
+        && incoming().spotNumber == existing().spotNumber
+        && incoming().startSlot == existing().startSlot
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Owner extends time window atomically with parent reservation
+          (existing().userId == request.auth.uid
+            && incoming().status == 'reserved'
+            && incoming().endSlot > existing().endSlot
+            && incoming().diff(existing()).affectedKeys().hasOnly(['endSlot', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/reservations/$(existing().reservationId)).data.status == 'active')
+          ||
+          // Action 2: Owner, Backoffice Admin, or Assigned Agent releases spot lock atomically upon cancellation/completion
+          ((existing().userId == request.auth.uid || isBackofficeAdmin() || isAssignedAgent(existing().garageId))
+            && incoming().status == 'released'
+            && incoming().endSlot == existing().endSlot
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/reservations/$(existing().reservationId)).data.status in ['cancelled', 'completed'])
+        );
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isBackofficeAdmin();
+      allow list: if isBackofficeAdmin();
+      allow create: if isValidId(logId)
+        && isAnyStaff()
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /system/{docId} {
+      allow get: if docId == 'backofficeInit';
+      allow list: if false;
+      allow create: if docId == 'backofficeInit'
+        && isAuthenticatedAccount()
+        && hasAuthEmail()
+        && incoming().keys().hasAll(['claimedByUid', 'claimedByEmail', 'createdAt'])
+        && incoming().keys().hasOnly(['claimedByUid', 'claimedByEmail', 'createdAt'])
+        && isValidId(incoming().claimedByUid)
+        && incoming().claimedByUid == request.auth.uid
+        && incoming().claimedByEmail is string
+        && incoming().claimedByEmail.size() >= 3
+        && incoming().claimedByEmail.size() <= 120
+        && incoming().claimedByEmail == request.auth.token.email.lower()
+        && incoming().createdAt == request.time
+        && !exists(/databases/$(database)/documents/system/backofficeInit);
+      allow update, delete: if false;
+    }
+  }
+}
