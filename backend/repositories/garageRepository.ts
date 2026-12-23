@@ -20,7 +20,12 @@ import {
   ParkingGarage,
   SaveGarageInput,
 } from '../domain/types';
-import { db, handleFirestoreError, OperationType } from '../firebase/client';
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  reportFirestoreError,
+} from '../firebase/client';
 
 const VALID_CATEGORIES: GarageCategory[] = [
   'campus',
@@ -87,7 +92,7 @@ export function subscribeCloudGarages(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreError(error, OperationType.LIST, path);
     },
   );
 }

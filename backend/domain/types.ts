@@ -232,6 +232,17 @@ export interface AuthUserSummary {
   tenantId: string | null;
 }
 
+export interface ClientUserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  phoneNumber: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export type PriceRangePresetId = 'all' | 'eco' | 'mid' | 'premium';
 export type GarageCategoryFilter = 'all' | 'favorites' | GarageCategory;
 export type GarageSortPriority = 'recommended' | 'fastest' | 'cheapest';

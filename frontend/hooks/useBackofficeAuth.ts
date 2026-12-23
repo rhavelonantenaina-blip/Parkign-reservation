@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AuditLogEntry,
   AuthUserSummary,
+  ClientUserProfile,
   getBackofficeInitInfo,
   ReservationRecord,
   resolveUserStaffIdentity,
@@ -9,6 +10,7 @@ import {
   StaffRole,
   subscribeAllReservations,
   subscribeAuditLogs,
+  subscribeClientProfiles,
   subscribeStaffAccounts,
 } from '@backend';
 
@@ -26,6 +28,9 @@ export function useBackofficeAuth(
   const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [staffError, setStaffError] = useState<string | null>(null);
   const [staffAccounts, setStaffAccounts] = useState<StaffAccount[]>([]);
+  const [clientProfiles, setClientProfiles] = useState<ClientUserProfile[]>([]);
+  const [clientProfilesLoading, setClientProfilesLoading] = useState(false);
+  const [clientProfilesError, setClientProfilesError] = useState<string | null>(null);
   const [allReservations, setAllReservations] = useState<ReservationRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
 
@@ -91,6 +96,12 @@ export function useBackofficeAuth(
     Boolean(user?.uid) &&
     (staffRole === 'superadmin' || staffRole === 'admin');
 
+  const isSuperAdmin =
+    isBackofficeOpen &&
+    authReady &&
+    Boolean(user?.uid) &&
+    staffRole === 'superadmin';
+
   const canReadOperations =
     isBackofficeOpen && authReady && Boolean(user?.uid) && staffRole !== null;
 
@@ -111,6 +122,28 @@ export function useBackofficeAuth(
       unsubLogs();
     };
   }, [canManageBackoffice]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setClientProfiles([]);
+      setClientProfilesLoading(false);
+      setClientProfilesError(null);
+      return;
+    }
+    setClientProfilesLoading(true);
+    setClientProfilesError(null);
+    return subscribeClientProfiles(
+      (profiles) => {
+        setClientProfiles(profiles);
+        setClientProfilesLoading(false);
+        setClientProfilesError(null);
+      },
+      (err) => {
+        setClientProfilesLoading(false);
+        setClientProfilesError(err.message);
+      },
+    );
+  }, [isSuperAdmin]);
 
   const assignedAgentGarageFilter =
     staffRole === 'agent_parking' && staffAccount?.assignedGarageId
@@ -137,6 +170,9 @@ export function useBackofficeAuth(
     needsEmailVerification,
     staffError,
     staffAccounts,
+    clientProfiles,
+    clientProfilesLoading,
+    clientProfilesError,
     allReservations,
     auditLogs,
     refreshIdentity,

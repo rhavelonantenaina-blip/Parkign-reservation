@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -11,18 +12,29 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { computeCartTotals } from '../domain/pricing';
-import { generateConfirmationCode, hasSpotConflict } from '../domain/scheduling';
+import {
+  generateConfirmationCode,
+  getTodayDateString,
+  hasSpotConflict,
+  isBookingWindowPast,
+} from '../domain/scheduling';
 import {
   AuthUserSummary,
   ParkingGarage,
   PaymentSummary,
   ReservationRecord,
+  ReservationStatus,
   ReservationValidationMeta,
   SmsReminderConfig,
   SpotSelection,
   StaffRole,
 } from '../domain/types';
-import { db, handleFirestoreError, OperationType } from '../firebase/client';
+import {
+  db,
+  handleFirestoreError,
+  OperationType,
+  reportFirestoreError,
+} from '../firebase/client';
 import { buildLockId, fetchActiveSpotLocks } from './spotLockRepository';
 
 function parseValidationMeta(raw: unknown): ReservationValidationMeta | undefined {
@@ -60,9 +72,128 @@ function parseSmsReminder(raw: unknown): SmsReminderConfig | undefined {
   };
 }
 
+function parseSpots(raw: unknown): SpotSelection[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry): SpotSelection | null => {
+      if (!entry || typeof entry !== 'object') return null;
+      const e = entry as Record<string, unknown>;
+      const spotNumber = Math.trunc(Number(e.spotNumber));
+      const startSlot = Math.trunc(Number(e.startSlot));
+      const endSlot = Math.trunc(Number(e.endSlot));
+      if (
+        !Number.isFinite(spotNumber) ||
+        spotNumber < 1 ||
+        spotNumber > 30 ||
+        !Number.isFinite(startSlot) ||
+        startSlot < 0 ||
+        startSlot > 46 ||
+        !Number.isFinite(endSlot) ||
+        endSlot <= startSlot ||
+        endSlot > 47
+      ) {
+        return null;
+      }
+      return { spotNumber, startSlot, endSlot };
+    })
+    .filter((item): item is SpotSelection => item !== null);
+}
+
+function parsePaymentSummary(raw: unknown): PaymentSummary {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const rawLast4 = typeof obj.last4 === 'string' ? obj.last4 : '';
+  const rawExpiry = typeof obj.expiry === 'string' ? obj.expiry : '';
+  return {
+    cardholderName:
+      typeof obj.cardholderName === 'string' && obj.cardholderName.trim()
+        ? obj.cardholderName.trim()
+        : 'Client ParkGrid',
+    last4: /^\d{4}$/.test(rawLast4) ? rawLast4 : '0000',
+    expiry: /^\d{4}$/.test(rawExpiry) ? rawExpiry : '1229',
+    receiptEmail:
+      typeof obj.receiptEmail === 'string' ? obj.receiptEmail.trim() : '',
+  };
+}
+
+function extractTimestampMs(val: unknown, fallbackIso?: string): number {
+  if (val && typeof val === 'object') {
+    const obj = val as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') {
+      const ms = obj.toMillis();
+      if (Number.isFinite(ms)) return ms;
+    }
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      return obj.seconds * 1000;
+    }
+  }
+  if (fallbackIso) {
+    const parsed = Date.parse(fallbackIso);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function parseReservationStatus(raw: unknown): ReservationStatus {
+  if (raw === 'cancelled' || raw === 'completed' || raw === 'active') {
+    return raw;
+  }
+  return 'active';
+}
+
+function normalizeReservationDoc(
+  docId: string,
+  data: Record<string, unknown>,
+): ReservationRecord {
+  const createdAtIso =
+    typeof data.createdAtIso === 'string' ? data.createdAtIso : undefined;
+  return {
+    id: typeof data.id === 'string' && data.id ? data.id : docId,
+    userId: String(data.userId ?? ''),
+    confirmationCode:
+      typeof data.confirmationCode === 'string' && data.confirmationCode
+        ? data.confirmationCode
+        : `PRK-${docId.slice(0, 6).toUpperCase()}`,
+    garageId: String(data.garageId ?? ''),
+    garageName:
+      typeof data.garageName === 'string' && data.garageName
+        ? data.garageName
+        : 'Parking ParkGrid',
+    reservationDate:
+      typeof data.reservationDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.reservationDate)
+        ? data.reservationDate
+        : getTodayDateString(),
+    spots: parseSpots(data.spots),
+    totalHours: Number.isFinite(Number(data.totalHours)) ? Number(data.totalHours) : 1,
+    totalAmount: Number.isFinite(Number(data.totalAmount)) ? Number(data.totalAmount) : 0,
+    paymentSummary: parsePaymentSummary(data.paymentSummary),
+    status: parseReservationStatus(data.status),
+    smsReminder: parseSmsReminder(data.smsReminder),
+    validatedBy: parseValidationMeta(data.validatedBy),
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+    createdAtIso,
+  };
+}
+
+export function compareReservationsDesc(
+  a: ReservationRecord,
+  b: ReservationRecord,
+): number {
+  const dateDiff = b.reservationDate.localeCompare(a.reservationDate);
+  if (dateDiff !== 0) return dateDiff;
+
+  const createdDiff =
+    extractTimestampMs(b.createdAt, b.createdAtIso) -
+    extractTimestampMs(a.createdAt, a.createdAtIso);
+  if (createdDiff !== 0) return createdDiff;
+
+  return a.confirmationCode.localeCompare(b.confirmationCode);
+}
+
 export function subscribeUserReservations(
   userId: string,
   onData: (reservations: ReservationRecord[]) => void,
+  onError?: (error: Error) => void,
 ): Unsubscribe {
   const path = 'reservations';
   const q = query(
@@ -74,31 +205,15 @@ export function subscribeUserReservations(
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows: ReservationRecord[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id),
-          userId: String(data.userId),
-          confirmationCode: String(data.confirmationCode),
-          garageId: String(data.garageId),
-          garageName: String(data.garageName),
-          reservationDate: String(data.reservationDate),
-          spots: Array.isArray(data.spots) ? (data.spots as SpotSelection[]) : [],
-          totalHours: Number(data.totalHours),
-          totalAmount: Number(data.totalAmount),
-          paymentSummary: data.paymentSummary as PaymentSummary,
-          status: data.status as ReservationRecord['status'],
-          smsReminder: parseSmsReminder(data.smsReminder),
-          validatedBy: parseValidationMeta(data.validatedBy),
-          createdAt: data.createdAt,
-          updatedAt: data.updatedAt,
-        };
-      });
-      rows.sort((a, b) => (b.reservationDate > a.reservationDate ? 1 : -1));
+      const rows = snapshot.docs.map((d) =>
+        normalizeReservationDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      rows.sort(compareReservationsDesc);
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      const err = reportFirestoreError(error, OperationType.LIST, path);
+      onError?.(err);
     },
   );
 }
@@ -113,27 +228,69 @@ export async function createCloudReservation(params: {
 }): Promise<ReservationRecord> {
   const { user, garage, reservationDate, spots, paymentSummary, smsReminder } =
     params;
+
+  if ((garage.status ?? 'active') === 'maintenance') {
+    throw new Error(
+      'Ce parking est temporairement fermé pour maintenance. Choisissez un autre site.',
+    );
+  }
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(reservationDate)) {
+    throw new Error('Format de date invalide (AAAA-MM-JJ requis).');
+  }
+
+  const todayStr = getTodayDateString();
+  if (reservationDate < todayStr) {
+    throw new Error('Impossible de réserver sur une date passée.');
+  }
+
   if (spots.length < 1 || spots.length > 3) {
     throw new Error('Reservation must contain between 1 and 3 spots.');
   }
 
+  const sanitizedSpots: SpotSelection[] = spots.map((s) => ({
+    spotNumber: Math.trunc(Number(s.spotNumber)),
+    startSlot: Math.trunc(Number(s.startSlot)),
+    endSlot: Math.trunc(Number(s.endSlot)),
+  }));
+
+  for (const s of sanitizedSpots) {
+    if (
+      !Number.isFinite(s.spotNumber) ||
+      s.spotNumber < 1 ||
+      s.spotNumber > 30 ||
+      !Number.isFinite(s.startSlot) ||
+      s.startSlot < 0 ||
+      s.startSlot > 46 ||
+      !Number.isFinite(s.endSlot) ||
+      s.endSlot <= s.startSlot ||
+      s.endSlot > 47
+    ) {
+      throw new Error(`Créneau horaire invalide pour la place #${s.spotNumber}.`);
+    }
+    if (isBookingWindowPast(reservationDate, s.endSlot)) {
+      throw new Error(
+        `Le créneau de la place #${String(s.spotNumber).padStart(2, '0')} est déjà dépassé pour aujourd’hui. Veuillez choisir un horaire ultérieur.`,
+      );
+    }
+  }
+
   const activeLocks = await fetchActiveSpotLocks(garage.id, reservationDate);
-  for (const s of spots) {
+  for (const s of sanitizedSpots) {
     if (hasSpotConflict(activeLocks, s.spotNumber, s.startSlot, s.endSlot)) {
-      throw new Error(`Spot ${s.spotNumber} is no longer available for that time range.`);
+      throw new Error(
+        `La place #${String(s.spotNumber).padStart(2, '0')} vient d’être réservée sur ce créneau.`,
+      );
     }
   }
 
   const reservationRef = doc(collection(db, 'reservations'));
   const reservationId = reservationRef.id;
   const confirmationCode = generateConfirmationCode();
-  const { totalHours, totalAmount } = computeCartTotals(spots, garage.hourlyRate);
-
-  const sanitizedSpots: SpotSelection[] = spots.map((s) => ({
-    spotNumber: Number(s.spotNumber),
-    startSlot: Number(s.startSlot),
-    endSlot: Number(s.endSlot),
-  }));
+  const { totalHours, totalAmount } = computeCartTotals(
+    sanitizedSpots,
+    garage.hourlyRate,
+  );
 
   const reservationPayload = {
     id: reservationId,
@@ -194,16 +351,21 @@ export async function extendCloudReservation(params: {
   reservation: ReservationRecord;
   garageHourlyRate: number;
   extraSlots: number;
-}): Promise<void> {
+}): Promise<ReservationRecord> {
   const { reservation, garageHourlyRate, extraSlots } = params;
   if (reservation.status !== 'active') {
     throw new Error('Only active reservations can be extended.');
+  }
+  if (!reservation.spots.length) {
+    throw new Error('Aucune place trouvée sur cette réservation.');
   }
 
   const extendedSpots: SpotSelection[] = reservation.spots.map((s) => {
     const nextEnd = s.endSlot + extraSlots;
     if (nextEnd > 47) {
-      throw new Error(`Spot ${s.spotNumber} cannot extend past 23:30.`);
+      throw new Error(
+        `La place #${String(s.spotNumber).padStart(2, '0')} ne peut pas dépasser 23:30.`,
+      );
     }
     return {
       spotNumber: s.spotNumber,
@@ -228,7 +390,7 @@ export async function extendCloudReservation(params: {
       )
     ) {
       throw new Error(
-        `Spot ${s.spotNumber} has an adjacent booking and cannot be extended.`,
+        `La place #${String(s.spotNumber).padStart(2, '0')} possède déjà une réservation adjacente.`,
       );
     }
   }
@@ -236,6 +398,28 @@ export async function extendCloudReservation(params: {
   const { totalHours, totalAmount } = computeCartTotals(
     extendedSpots,
     garageHourlyRate,
+  );
+
+  const nextSmsReminder = reservation.smsReminder?.enabled
+    ? {
+        ...reservation.smsReminder,
+        status: 'scheduled' as const,
+        sentAtIso: '',
+      }
+    : reservation.smsReminder;
+
+  const lockChecks = await Promise.all(
+    extendedSpots.map(async (s) => {
+      const lockId = buildLockId(
+        reservation.garageId,
+        reservation.reservationDate,
+        s.spotNumber,
+        reservation.id,
+      );
+      const lockRef = doc(db, 'spotLocks', lockId);
+      const snap = await getDoc(lockRef).catch(() => null);
+      return { spot: s, lockId, lockRef, snap };
+    }),
   );
 
   const batch = writeBatch(db);
@@ -246,27 +430,34 @@ export async function extendCloudReservation(params: {
     totalAmount,
     updatedAt: serverTimestamp(),
   };
-  if (reservation.smsReminder?.enabled) {
-    resUpdate.smsReminder = {
-      ...reservation.smsReminder,
-      status: 'scheduled',
-      sentAtIso: '',
-    };
+  if (nextSmsReminder && reservation.smsReminder?.enabled) {
+    resUpdate.smsReminder = nextSmsReminder;
   }
   batch.update(resRef, resUpdate);
 
-  for (const s of extendedSpots) {
-    const lockId = buildLockId(
-      reservation.garageId,
-      reservation.reservationDate,
-      s.spotNumber,
-      reservation.id,
-    );
-    const lockRef = doc(db, 'spotLocks', lockId);
-    batch.update(lockRef, {
-      endSlot: s.endSlot,
-      updatedAt: serverTimestamp(),
-    });
+  for (const { spot, lockId, lockRef, snap } of lockChecks) {
+    if (snap && snap.exists()) {
+      if (snap.data()?.status === 'reserved') {
+        batch.update(lockRef, {
+          endSlot: spot.endSlot,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      batch.set(lockRef, {
+        lockId,
+        reservationId: reservation.id,
+        userId: reservation.userId,
+        garageId: reservation.garageId,
+        reservationDate: reservation.reservationDate,
+        spotNumber: spot.spotNumber,
+        startSlot: spot.startSlot,
+        endSlot: spot.endSlot,
+        status: 'reserved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
 
   try {
@@ -278,12 +469,35 @@ export async function extendCloudReservation(params: {
       `reservations/${reservation.id}`,
     );
   }
+
+  return {
+    ...reservation,
+    spots: extendedSpots,
+    totalHours,
+    totalAmount,
+    smsReminder: nextSmsReminder,
+  };
 }
 
 export async function cancelCloudReservation(
   reservation: ReservationRecord,
-): Promise<void> {
-  if (reservation.status !== 'active') return;
+): Promise<ReservationRecord> {
+  if (reservation.status !== 'active') return reservation;
+
+  const lockChecks = await Promise.all(
+    reservation.spots.map(async (s) => {
+      const lockId = buildLockId(
+        reservation.garageId,
+        reservation.reservationDate,
+        s.spotNumber,
+        reservation.id,
+      );
+      const lockRef = doc(db, 'spotLocks', lockId);
+      const snap = await getDoc(lockRef).catch(() => null);
+      return { lockRef, snap };
+    }),
+  );
+
   const batch = writeBatch(db);
   const resRef = doc(db, 'reservations', reservation.id);
   batch.update(resRef, {
@@ -291,18 +505,13 @@ export async function cancelCloudReservation(
     updatedAt: serverTimestamp(),
   });
 
-  for (const s of reservation.spots) {
-    const lockId = buildLockId(
-      reservation.garageId,
-      reservation.reservationDate,
-      s.spotNumber,
-      reservation.id,
-    );
-    const lockRef = doc(db, 'spotLocks', lockId);
-    batch.update(lockRef, {
-      status: 'released',
-      updatedAt: serverTimestamp(),
-    });
+  for (const { lockRef, snap } of lockChecks) {
+    if (snap && snap.exists() && snap.data()?.status === 'reserved') {
+      batch.update(lockRef, {
+        status: 'released',
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
 
   try {
@@ -314,11 +523,17 @@ export async function cancelCloudReservation(
       `reservations/${reservation.id}`,
     );
   }
+
+  return {
+    ...reservation,
+    status: 'cancelled',
+  };
 }
 
 export function subscribeAllReservations(
   onData: (reservations: ReservationRecord[]) => void,
   garageIdFilter?: string,
+  onError?: (error: Error) => void,
 ): Unsubscribe {
   const path = 'reservations';
   const q = garageIdFilter
@@ -332,31 +547,15 @@ export function subscribeAllReservations(
   return onSnapshot(
     q,
     (snapshot) => {
-      const rows: ReservationRecord[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id),
-          userId: String(data.userId),
-          confirmationCode: String(data.confirmationCode),
-          garageId: String(data.garageId),
-          garageName: String(data.garageName),
-          reservationDate: String(data.reservationDate),
-          spots: Array.isArray(data.spots) ? (data.spots as SpotSelection[]) : [],
-          totalHours: Number(data.totalHours),
-          totalAmount: Number(data.totalAmount),
-          paymentSummary: data.paymentSummary as PaymentSummary,
-          status: data.status as ReservationRecord['status'],
-          smsReminder: parseSmsReminder(data.smsReminder),
-          validatedBy: parseValidationMeta(data.validatedBy),
-          createdAt: data.createdAt,
-          updatedAt: data.updatedAt,
-        };
-      });
-      rows.sort((a, b) => (b.reservationDate > a.reservationDate ? 1 : -1));
+      const rows = snapshot.docs.map((d) =>
+        normalizeReservationDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      rows.sort(compareReservationsDesc);
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      const err = reportFirestoreError(error, OperationType.LIST, path);
+      onError?.(err);
     },
   );
 }
@@ -366,6 +565,23 @@ export async function updateBackofficeReservationStatus(
   nextStatus: 'cancelled' | 'completed',
   actor?: ReservationValidationMeta,
 ): Promise<void> {
+  const lockChecks =
+    reservation.status === 'active'
+      ? await Promise.all(
+          reservation.spots.map(async (s) => {
+            const lockId = buildLockId(
+              reservation.garageId,
+              reservation.reservationDate,
+              s.spotNumber,
+              reservation.id,
+            );
+            const lockRef = doc(db, 'spotLocks', lockId);
+            const snap = await getDoc(lockRef).catch(() => null);
+            return { lockRef, snap };
+          }),
+        )
+      : [];
+
   const batch = writeBatch(db);
   const resRef = doc(db, 'reservations', reservation.id);
   const updatePayload: Record<string, unknown> = {
@@ -384,15 +600,8 @@ export async function updateBackofficeReservationStatus(
 
   batch.update(resRef, updatePayload);
 
-  if (reservation.status === 'active') {
-    for (const s of reservation.spots) {
-      const lockId = buildLockId(
-        reservation.garageId,
-        reservation.reservationDate,
-        s.spotNumber,
-        reservation.id,
-      );
-      const lockRef = doc(db, 'spotLocks', lockId);
+  for (const { lockRef, snap } of lockChecks) {
+    if (snap && snap.exists() && snap.data()?.status === 'reserved') {
       batch.update(lockRef, {
         status: 'released',
         updatedAt: serverTimestamp(),

@@ -23,7 +23,13 @@ import {
   StaffRole,
   StaffStatus,
 } from '../domain/types';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase/client';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  reportFirestoreError,
+} from '../firebase/client';
 import {
   ensurePrimaryEmailPasswordSession,
   provisionStaffAuthAccount,
@@ -186,7 +192,7 @@ export function subscribeStaffAccounts(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreError(error, OperationType.LIST, path);
     },
   );
 }

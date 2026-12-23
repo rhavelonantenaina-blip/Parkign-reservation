@@ -25,6 +25,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -36,6 +37,7 @@ import {
   bootstrapBackofficeAccounts,
   BOOTSTRAPPED_SUPERADMIN_EMAILS,
   buildStaffEmailKey,
+  ClientUserProfile,
   deleteCloudGarage,
   formatAriary,
   GarageCategory,
@@ -58,11 +60,14 @@ import {
 import { AgentInsertionDashboard } from './AgentInsertionDashboard';
 import { AgentParkingDashboard } from './AgentParkingDashboard';
 import { BackofficeOverview } from './BackofficeOverview';
+import { BackofficeGeminiWidget } from './BackofficeGeminiWidget';
+import { ClientAccountsView } from './ClientAccountsView';
 
 type BackofficeTab =
   | 'overview'
   | 'agent_desk'
   | 'agents'
+  | 'clients'
   | 'garages'
   | 'reservations'
   | 'security';
@@ -83,6 +88,9 @@ interface BackofficePortalProps {
   allGarages: ParkingGarage[];
   cloudGarages: ParkingGarage[];
   staffAccounts: StaffAccount[];
+  clientProfiles: ClientUserProfile[];
+  clientProfilesLoading: boolean;
+  clientProfilesError: string | null;
   allReservations: ReservationRecord[];
   auditLogs: AuditLogEntry[];
   onSignInGoogle: () => Promise<AuthNotice | null>;
@@ -193,6 +201,9 @@ export function BackofficePortal({
   allGarages,
   cloudGarages,
   staffAccounts,
+  clientProfiles,
+  clientProfilesLoading,
+  clientProfilesError,
   allReservations,
   auditLogs,
   onSignInGoogle,
@@ -304,6 +315,8 @@ export function BackofficePortal({
       activeTab !== 'reservations'
     ) {
       setActiveTab('agent_desk');
+    } else if (staffRole !== 'superadmin' && activeTab === 'clients') {
+      setActiveTab('overview');
     }
   }, [staffRole, activeTab]);
 
@@ -409,6 +422,16 @@ export function BackofficePortal({
   );
   const coveragePct =
     allGarages.length > 0 ? Math.round((coveredCount / allGarages.length) * 100) : 0;
+
+  const pureClientCount = useMemo(() => {
+    const staffEmailSet = new Set<string>([
+      ...BOOTSTRAPPED_SUPERADMIN_EMAILS.map((e) => e.toLowerCase()),
+      ...staffAccounts.map((s) => s.email.toLowerCase()),
+    ]);
+    return clientProfiles.filter(
+      (c) => !c.email || !staffEmailSet.has(c.email.toLowerCase()),
+    ).length;
+  }, [clientProfiles, staffAccounts]);
 
   const filteredGarages = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
@@ -1641,6 +1664,13 @@ export function BackofficePortal({
           hidden: !canManage,
         },
         {
+          id: 'clients',
+          label: isFr ? 'Comptes clients' : 'Client Accounts',
+          icon: UserCheck,
+          count: pureClientCount,
+          hidden: !isSuperAdmin,
+        },
+        {
           id: 'garages',
           label: isFr ? 'Parkings & Tarifs' : 'Garages & Rates',
           icon: Building2,
@@ -1671,6 +1701,7 @@ export function BackofficePortal({
     agents: isFr
       ? 'Comptes SuperAdmin, Admin & Agents'
       : 'SuperAdmin, Admin & Agent Accounts',
+    clients: isFr ? 'Liste des comptes clients' : 'Client Accounts Directory',
     garages: isFr ? 'Catalogue des Parkings & Tarifs' : 'Garages & Pricing Catalog',
     reservations: isFr ? 'Journal des Réservations' : 'Reservations Ledger',
     security: isFr ? 'Sécurité & Journal d’audit Backoffice' : 'Backoffice Security & Audit',
@@ -2030,6 +2061,21 @@ export function BackofficePortal({
               preselectedGarageId={preselectedGarageId}
               onFeedback={setFeedback}
               onOpenGaragesTab={() => setActiveTab('garages')}
+            />
+          )}
+
+          {/* SUPERADMIN CLIENT ACCOUNTS DIRECTORY */}
+          {activeTab === 'clients' && isSuperAdmin && (
+            <ClientAccountsView
+              lang={lang}
+              actor={user}
+              staffRole={staffRole}
+              clientProfiles={clientProfiles}
+              loading={clientProfilesLoading}
+              error={clientProfilesError}
+              staffAccounts={staffAccounts}
+              allReservations={allReservations}
+              globalSearch={globalSearch}
             />
           )}
 
@@ -3051,6 +3097,25 @@ export function BackofficePortal({
           </form>
         </div>
       )}
+      <BackofficeGeminiWidget
+        lang={lang}
+        metrics={{
+          totalGarages: garageMetrics.total,
+          activeGarages: garageMetrics.active,
+          maintenanceGarages: garageMetrics.maintenance,
+          avgHourlyRateMga: garageMetrics.avgRate,
+          staffCount: staffAccounts.length,
+          coveredGaragesCount: coveredCount,
+          activeReservations: allReservations.filter((r) => r.status === 'active').length,
+          completedReservations: allReservations.filter((r) => r.status === 'completed').length,
+          cancelledReservations: allReservations.filter((r) => r.status === 'cancelled').length,
+          totalRevenueMga: allReservations
+            .filter((r) => r.status !== 'cancelled')
+            .reduce((sum, r) => sum + r.totalAmount, 0),
+          auditEventsCount: auditLogs.length,
+          staffRole,
+        }}
+      />
     </div>
   );
 }

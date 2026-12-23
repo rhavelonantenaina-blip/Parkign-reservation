@@ -66,7 +66,7 @@ export function MobileDriverDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex"
+      className="fixed inset-0 z-[1200] bg-black/45 backdrop-blur-xs flex"
       role="dialog"
       aria-modal="true"
     >

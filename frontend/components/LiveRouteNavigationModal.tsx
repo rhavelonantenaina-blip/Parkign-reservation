@@ -860,7 +860,7 @@ export function LiveRouteNavigationModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[1200] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={

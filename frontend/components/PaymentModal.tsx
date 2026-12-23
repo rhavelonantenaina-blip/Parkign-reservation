@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
+  CalendarCheck,
   Check,
   CheckCircle2,
   Copy,
   CreditCard,
+  FileDown,
   Loader2,
   Lock,
   LogIn,
@@ -20,6 +22,7 @@ import {
 import {
   AuthUserSummary,
   computeCartTotals,
+  downloadOfficialReceiptsPdf,
   formatAriary,
   getReservationExpirationTiming,
   Lang,
@@ -29,8 +32,10 @@ import {
   slotToLabel,
   SpotSelection,
   submitReservationCheckout,
+  WeatherTelemetry,
 } from '@backend';
 import { getCopy } from '../i18n/translations';
+import { WeatherBackdropLayer } from './WeatherBackdrop';
 
 interface PaymentModalProps {
   lang: Lang;
@@ -47,7 +52,9 @@ interface PaymentModalProps {
   onSuccess: (receipt: ReservationRecord) => void;
   onOpenPass: (receipt: ReservationRecord) => void;
   onStartNavigation?: (receipt: ReservationRecord) => void;
+  onViewReservations?: () => void;
   onClose: () => void;
+  weather?: WeatherTelemetry | null;
 }
 
 const CHANNEL_META: Record<
@@ -95,7 +102,9 @@ export function PaymentModal({
   onSuccess,
   onOpenPass,
   onStartNavigation,
+  onViewReservations,
   onClose,
+  weather = null,
 }: PaymentModalProps) {
   const t = getCopy(lang);
   const isFr = lang === 'fr';
@@ -123,6 +132,15 @@ export function PaymentModal({
       setReceiptEmail(user.email);
     }
   }, [user, cardholderName, receiptEmail]);
+
+  useEffect(() => {
+    if (defaultSmsPhone && !smsPhoneEdited) {
+      setSmsPhone(defaultSmsPhone);
+      if (!mobilePhone.trim()) {
+        setMobilePhone(defaultSmsPhone);
+      }
+    }
+  }, [defaultSmsPhone, smsPhoneEdited, mobilePhone]);
 
   const expirationTiming = useMemo(
     () => getReservationExpirationTiming(reservationDate, cart, 15, Date.now(), isFr),
@@ -170,9 +188,31 @@ export function PaymentModal({
       ? `${cleanDigitsExpiry.slice(0, 2)}/${cleanDigitsExpiry.slice(2, 4)}`
       : '08/28';
 
+  const isMaintenance = (garage.status ?? 'active') === 'maintenance';
+  const isCartEmpty = cart.length === 0;
+
   const handleSubmitCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (isMaintenance) {
+      setErrorMsg(
+        isFr
+          ? `${garage.name} vient de passer en maintenance. Sélectionnez un autre parking.`
+          : `${garage.name} is currently under maintenance. Please pick another site.`,
+      );
+      return;
+    }
+
+    if (isCartEmpty) {
+      setErrorMsg(
+        isFr
+          ? 'Votre panier est vide ou les places ont été réservées entre-temps. Veuillez sélectionner au moins une place.'
+          : 'Your cart is empty or those spots were just reserved. Please select at least one spot.',
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -206,7 +246,9 @@ export function PaymentModal({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'La validation du paiement a échoué. Veuillez réessayer.',
+          : isFr
+            ? 'La validation du paiement a échoué. Veuillez réessayer.'
+            : 'Payment validation failed. Please try again.',
       );
     } finally {
       setSubmitting(false);
@@ -215,11 +257,18 @@ export function PaymentModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[1200] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white border border-zinc-200 rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto text-zinc-900">
+      <WeatherBackdropLayer
+        weather={weather}
+        variant="modal"
+        lang={lang}
+        cityLabel={garage.name}
+        showSkyBadge
+      />
+      <div className="relative z-10 bg-white/95 backdrop-blur-xl border border-white/60 rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-6 sm:p-8 shadow-[0_24px_80px_-16px_rgba(9,9,11,0.5)] space-y-5 max-h-[92vh] overflow-y-auto text-zinc-900">
         <div className="w-10 h-1.5 bg-zinc-300 rounded-full mx-auto sm:hidden" />
 
         {confirmedReceipt ? (
@@ -234,9 +283,9 @@ export function PaymentModal({
                     {t.receiptTitle}
                   </h2>
                   <p className="text-xs text-zinc-500 mt-0.5">
-                    {lang === 'fr'
-                      ? `Reçu électronique généré pour ${confirmedReceipt.paymentSummary.receiptEmail}`
-                      : `E-receipt issued for ${confirmedReceipt.paymentSummary.receiptEmail}`}
+                    {isFr
+                      ? `Reçu électronique généré pour ${confirmedReceipt.paymentSummary?.receiptEmail || user?.email || ''}`
+                      : `E-receipt issued for ${confirmedReceipt.paymentSummary?.receiptEmail || user?.email || ''}`}
                   </p>
                 </div>
               </div>
@@ -262,7 +311,7 @@ export function PaymentModal({
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <div className="text-zinc-500">
-                    {lang === 'fr' ? 'Établissement' : 'Garage'}
+                    {isFr ? 'Établissement' : 'Garage'}
                   </div>
                   <div className="font-semibold text-zinc-900 mt-0.5">
                     {confirmedReceipt.garageName}
@@ -278,17 +327,17 @@ export function PaymentModal({
 
               <div className="space-y-1.5 border-t border-zinc-200 pt-3">
                 <div className="text-xs font-medium text-zinc-600">
-                  {lang === 'fr' ? 'Places réservées' : 'Reserved spots'}
+                  {isFr ? 'Places réservées' : 'Reserved spots'}
                 </div>
-                {confirmedReceipt.spots.map((s) => (
+                {(confirmedReceipt.spots ?? []).map((s) => (
                   <div
                     key={s.spotNumber}
                     className="flex justify-between text-xs font-mono tabular-nums text-zinc-800"
                   >
                     <span>#{String(s.spotNumber).padStart(2, '0')}</span>
                     <span>
-                      {slotToLabel(s.startSlot, lang === 'fr')} –{' '}
-                      {slotToLabel(s.endSlot, lang === 'fr')}
+                      {slotToLabel(s.startSlot, isFr)} –{' '}
+                      {slotToLabel(s.endSlot, isFr)}
                     </span>
                   </div>
                 ))}
@@ -296,9 +345,9 @@ export function PaymentModal({
 
               <div className="flex items-center justify-between border-t border-zinc-200 pt-3 text-sm font-bold text-zinc-900">
                 <span>
-                  {lang === 'fr'
-                    ? `Payé (Compte •••• ${confirmedReceipt.paymentSummary.last4})`
-                    : `Paid (Account •••• ${confirmedReceipt.paymentSummary.last4})`}
+                  {isFr
+                    ? `Payé (Compte •••• ${confirmedReceipt.paymentSummary?.last4 || '0000'})`
+                    : `Paid (Account •••• ${confirmedReceipt.paymentSummary?.last4 || '0000'})`}
                 </span>
                 <span className="font-mono tabular-nums">
                   {formatAriary(confirmedReceipt.totalAmount)}
@@ -320,7 +369,7 @@ export function PaymentModal({
               )}
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={async () => {
@@ -332,28 +381,51 @@ export function PaymentModal({
                     // ignore clipboard restrictions
                   }
                 }}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-full transition-colors"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-full transition-colors"
               >
                 {copiedCode ? (
                   <Check className="w-4 h-4 text-emerald-600" />
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
-                {copiedCode
-                  ? lang === 'fr'
-                    ? 'Code copié'
-                    : 'Code copied'
-                  : lang === 'fr'
-                    ? 'Copier'
-                    : 'Copy'}
+                <span>
+                  {copiedCode
+                    ? isFr
+                      ? 'Code copié'
+                      : 'Code copied'
+                    : isFr
+                      ? 'Copier'
+                      : 'Copy'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadOfficialReceiptsPdf({
+                    lang,
+                    customerName:
+                      confirmedReceipt.paymentSummary?.cardholderName ||
+                      user?.displayName ||
+                      'Client ParkGrid',
+                    customerEmail:
+                      confirmedReceipt.paymentSummary?.receiptEmail ||
+                      user?.email ||
+                      '',
+                    reservations: [confirmedReceipt],
+                  })
+                }
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-full transition-colors"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>{isFr ? 'Reçu PDF' : 'PDF Receipt'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-full transition-colors"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-full transition-colors"
               >
                 <Printer className="w-4 h-4" />
-                {lang === 'fr' ? 'Imprimer' : 'Print'}
+                <span>{isFr ? 'Imprimer' : 'Print'}</span>
               </button>
               <button
                 type="button"
@@ -361,10 +433,10 @@ export function PaymentModal({
                   onClose();
                   onOpenPass(confirmedReceipt);
                 }}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-zinc-900 bg-lime-300 hover:bg-lime-400 rounded-full transition-colors"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-zinc-900 bg-lime-300 hover:bg-lime-400 rounded-full transition-colors"
               >
                 <QrCode className="w-4 h-4" />
-                <span>{isFr ? 'Pass QR d’accès' : 'QR Entry Pass'}</span>
+                <span>{isFr ? 'Pass QR' : 'QR Pass'}</span>
               </button>
               {onStartNavigation && (
                 <button
@@ -373,19 +445,33 @@ export function PaymentModal({
                     onClose();
                     onStartNavigation(confirmedReceipt);
                   }}
-                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-full transition-colors"
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-full transition-colors"
                 >
                   <Navigation className="w-4 h-4" />
                   <span>{isFr ? 'Itinéraire GPS' : 'Live route'}</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] px-5 py-2 text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-full transition-colors"
-              >
-                {lang === 'fr' ? 'Terminer' : 'Done'}
-              </button>
+              {onViewReservations ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onViewReservations();
+                  }}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-full transition-colors"
+                >
+                  <CalendarCheck className="w-4 h-4" />
+                  <span>{isFr ? 'Voir mes réservations' : 'View reservations'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[42px] px-5 py-2 text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-full transition-colors"
+                >
+                  {isFr ? 'Terminer' : 'Done'}
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -397,7 +483,7 @@ export function PaymentModal({
                 </h2>
                 <p className="text-xs text-zinc-500 mt-1">
                   {garage.name} · {reservationDate} · {cart.length}{' '}
-                  {lang === 'fr' ? 'place(s)' : 'spot(s)'} ·{' '}
+                  {isFr ? 'place(s)' : 'spot(s)'} ·{' '}
                   <span className="font-mono tabular-nums font-bold text-zinc-900">
                     {formatAriary(totalAmount)}
                   </span>
@@ -411,6 +497,17 @@ export function PaymentModal({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {isCartEmpty && (
+              <div
+                role="alert"
+                className="bg-amber-50 border border-amber-200 text-amber-950 px-3.5 py-2.5 rounded-xl text-xs font-medium"
+              >
+                {isFr
+                  ? 'Votre sélection est vide ou vient d’être mise à jour. Revenez à la grille pour choisir une place disponible.'
+                  : 'Your spot selection is empty or was updated. Return to the grid to pick an available bay.'}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-zinc-100 rounded-2xl">
               {(
@@ -690,7 +787,6 @@ export function PaymentModal({
                     <input
                       type="tel"
                       inputMode="tel"
-                      required={smsReminderEnabled}
                       value={smsPhone}
                       onChange={(e) => {
                         setSmsPhoneEdited(true);
@@ -712,7 +808,7 @@ export function PaymentModal({
                 <span className="font-mono tabular-nums">{formatAriary(subtotal)}</span>
               </div>
               <div className="flex justify-between text-zinc-600">
-                <span>{lang === 'fr' ? 'Frais de plateforme (8%)' : 'Service fee (8%)'}</span>
+                <span>{isFr ? 'Frais de plateforme (8%)' : 'Service fee (8%)'}</span>
                 <span className="font-mono tabular-nums">{formatAriary(serviceFee)}</span>
               </div>
               <div className="flex justify-between font-bold text-zinc-900 pt-1.5 border-t border-zinc-200">
@@ -733,7 +829,7 @@ export function PaymentModal({
               {user ? (
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || isCartEmpty || isMaintenance}
                   className="min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-semibold text-white bg-zinc-900 hover:bg-zinc-800 active:scale-[0.99] disabled:opacity-60 rounded-full transition-all"
                 >
                   {submitting ? (
@@ -742,7 +838,7 @@ export function PaymentModal({
                     <Lock className="w-4 h-4" />
                   )}
                   <span>
-                    {lang === 'fr' ? 'Payer maintenant' : t.confirmPayment}
+                    {isFr ? 'Payer maintenant' : t.confirmPayment}
                   </span>
                 </button>
               ) : (

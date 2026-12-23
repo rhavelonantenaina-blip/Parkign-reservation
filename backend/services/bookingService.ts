@@ -86,10 +86,10 @@ export async function extendReservationWithPolicy(params: {
   reservation: ReservationRecord;
   extraSlots: number;
   hourlyRateOverride?: number;
-}): Promise<void> {
+}): Promise<ReservationRecord> {
   const garage =
     GARAGES.find((g) => g.id === params.reservation.garageId) || GARAGES[0];
-  await extendCloudReservation({
+  return extendCloudReservation({
     reservation: params.reservation,
     garageHourlyRate: params.hourlyRateOverride ?? garage.hourlyRate,
     extraSlots: params.extraSlots,
@@ -99,7 +99,7 @@ export async function extendReservationWithPolicy(params: {
 export async function cancelReservationWithPolicy(
   reservation: ReservationRecord,
   lang: Lang,
-): Promise<void> {
+): Promise<ReservationRecord> {
   const eligibility = getCancellationEligibility(
     reservation.reservationDate,
     reservation.spots,
@@ -111,7 +111,7 @@ export async function cancelReservationWithPolicy(
         : 'Cancellation is closed within 1 hour of start time (T - 1h policy).',
     );
   }
-  await cancelCloudReservation(reservation);
+  return cancelCloudReservation(reservation);
 }
 
 export async function updateReservationSmsReminder(params: {

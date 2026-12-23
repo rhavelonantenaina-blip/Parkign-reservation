@@ -453,7 +453,7 @@ export function AgentCoverageMap({
       )}
 
       <div
-        className={`relative bg-zinc-100 ${
+        className={`relative isolate z-0 bg-zinc-100 ${
           isExpanded
             ? 'h-[340px] sm:h-[480px] lg:h-[580px]'
             : 'h-[280px] sm:h-[340px] lg:h-[420px]'

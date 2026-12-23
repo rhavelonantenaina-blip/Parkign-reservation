@@ -15,7 +15,7 @@ import {
   AuthUserSummary,
   StaffRole,
 } from '../domain/types';
-import { db, handleFirestoreError, OperationType } from '../firebase/client';
+import { db, OperationType, reportFirestoreError } from '../firebase/client';
 
 export async function recordBackofficeAudit(params: {
   actor: AuthUserSummary;
@@ -76,7 +76,7 @@ export function subscribeAuditLogs(
       onData(rows);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreError(error, OperationType.LIST, path);
     },
   );
 }

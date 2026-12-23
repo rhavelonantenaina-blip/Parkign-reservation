@@ -196,7 +196,7 @@ export function AgentParkingDashboard({
         if (!q) return true;
         return (
           r.confirmationCode.toLowerCase().includes(q) ||
-          r.paymentSummary.cardholderName.toLowerCase().includes(q) ||
+          (r.paymentSummary?.cardholderName || '').toLowerCase().includes(q) ||
           r.spots.some((s) => `#${s.spotNumber}`.includes(q) || String(s.spotNumber) === q)
         );
       })
@@ -823,7 +823,7 @@ export function AgentParkingDashboard({
                             <span className="font-mono font-bold">
                               {selectedBay.activeReservation.confirmationCode}
                             </span>{' '}
-                            · {selectedBay.activeReservation.paymentSummary.cardholderName}
+                            · {selectedBay.activeReservation.paymentSummary?.cardholderName || 'Client'}
                           </div>
                           {selectedBay.activeReservation.smsReminder?.enabled && (
                             <div className="font-mono text-emerald-800">
@@ -915,7 +915,7 @@ export function AgentParkingDashboard({
                             </span>
                             <span className="text-zinc-600 truncate">
                               {res
-                                ? `${res.confirmationCode} · ${res.paymentSummary.cardholderName}`
+                                ? `${res.confirmationCode} · ${res.paymentSummary?.cardholderName || 'Client'}`
                                 : lock.reservationId.slice(0, 12)}
                             </span>
                           </div>
@@ -967,7 +967,7 @@ export function AgentParkingDashboard({
                           </span>
                           <span className="text-zinc-300">·</span>
                           <span className="font-semibold text-zinc-800 truncate">
-                            {r.paymentSummary.cardholderName}
+                            {r.paymentSummary?.cardholderName || 'Client'}
                           </span>
                         </div>
                         <div className="font-mono tabular-nums text-[11px] text-zinc-500">

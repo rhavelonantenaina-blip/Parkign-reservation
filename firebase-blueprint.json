@@ -533,7 +533,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-only user profile documents holding PII"
+      "description": "Owner and SuperAdmin-readable user profile documents holding PII"
     },
     "/garages/{garageId}": {
       "schema": { "$ref": "#/entities/Garage" },

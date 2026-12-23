@@ -104,25 +104,28 @@ export function AccessPassModal({
     [reservation.confirmationCode, reservation.garageId, reservation.reservationDate],
   );
 
-  const minStart = reservation.spots.length
-    ? Math.min(...reservation.spots.map((s) => s.startSlot))
+  const safeSpots = Array.isArray(reservation.spots) ? reservation.spots : [];
+  const minStart = safeSpots.length
+    ? Math.min(...safeSpots.map((s) => s.startSlot))
     : 0;
-  const maxEnd = reservation.spots.length
-    ? Math.max(...reservation.spots.map((s) => s.endSlot))
+  const maxEnd = safeSpots.length
+    ? Math.max(...safeSpots.map((s) => s.endSlot))
     : 1;
 
   const directionsHref = `https://www.google.com/maps/dir/?api=1&destination=${garage.latitude},${garage.longitude}&travelmode=driving`;
   const isCancelled = reservation.status === 'cancelled';
+  const isCompleted = reservation.status === 'completed';
+  const isActive = reservation.status === 'active';
   const smsTiming = useMemo(
     () =>
       getReservationExpirationTiming(
         reservation.reservationDate,
-        reservation.spots,
+        safeSpots,
         15,
         Date.now(),
         isFr,
       ),
-    [reservation.reservationDate, reservation.spots, isFr],
+    [reservation.reservationDate, safeSpots, isFr],
   );
 
   const handleCopy = async () => {
@@ -162,7 +165,7 @@ export function AccessPassModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[1200] bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
@@ -178,9 +181,13 @@ export function AccessPassModal({
                   ? isFr
                     ? 'Pass annulé'
                     : 'Cancelled pass'
-                  : isFr
-                    ? 'Pass d’accès barrière'
-                    : 'Gate entry pass'}
+                  : isCompleted
+                    ? isFr
+                      ? 'Pass clôturé'
+                      : 'Completed pass'
+                    : isFr
+                      ? 'Pass d’accès barrière'
+                      : 'Gate entry pass'}
               </span>
             </div>
             <h2 className="font-display text-xl font-bold text-zinc-900 mt-1">
@@ -249,7 +256,7 @@ export function AccessPassModal({
           <div>
             <div className="text-zinc-500">{isFr ? 'Places' : 'Spots'}</div>
             <div className="font-mono tabular-nums font-semibold text-zinc-900 mt-0.5">
-              {reservation.spots
+              {safeSpots
                 .map((s) => `#${String(s.spotNumber).padStart(2, '0')}`)
                 .join(', ')}
             </div>
@@ -280,7 +287,7 @@ export function AccessPassModal({
               </div>
             </div>
           )}
-          {reservation.smsReminder?.enabled && !isCancelled && (
+          {reservation.smsReminder?.enabled && isActive && (
             <div className="col-span-2 pt-2.5 border-t border-zinc-200 flex items-center justify-between gap-2 text-[11px] text-emerald-800">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <BellRing className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -339,7 +346,7 @@ export function AccessPassModal({
           </button>
         </div>
 
-        {onStartNavigation && !isCancelled ? (
+        {onStartNavigation && isActive ? (
           <button
             type="button"
             onClick={() => {

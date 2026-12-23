@@ -15,7 +15,8 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { AuthNotice, Lang } from '@backend';
+import { AuthNotice, Lang, WeatherTelemetry } from '@backend';
+import { WeatherBackdropLayer, WeatherSceneIcon } from './WeatherBackdrop';
 
 export type AuthModalMode = 'login' | 'signup';
 
@@ -25,6 +26,7 @@ interface AuthModalProps {
   bookingRequiredContext?: boolean;
   lang: Lang;
   signingIn: boolean;
+  weather?: WeatherTelemetry | null;
   onClose: () => void;
   onSignInGoogle: () => Promise<AuthNotice | null>;
   onSignInEmail: (params: {
@@ -49,6 +51,7 @@ export function AuthModal({
   bookingRequiredContext = false,
   lang,
   signingIn,
+  weather = null,
   onClose,
   onSignInGoogle,
   onSignInEmail,
@@ -168,20 +171,45 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[1200] flex flex-col sm:flex-row items-center justify-end sm:justify-center sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="bg-white border border-zinc-200 rounded-t-3xl sm:rounded-[28px] max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5 max-h-[94vh] overflow-y-auto text-zinc-900">
+      <WeatherBackdropLayer
+        weather={weather}
+        variant="modal"
+        lang={lang}
+        cityLabel="Antananarivo"
+        showSkyBadge
+      />
+
+      {weather && (
+        <div className="relative z-10 md:hidden w-full max-w-md px-5 pt-4 pb-2 flex items-center justify-between text-white/90 text-xs">
+          <div className="flex items-center gap-2">
+            <WeatherSceneIcon weather={weather} tone="light" className="w-4 h-4" />
+            <span className="font-mono tabular-nums font-bold">
+              {weather.temperatureC}°C
+            </span>
+            <span aria-hidden="true" className="opacity-40">
+              ·
+            </span>
+            <span>{isFr ? weather.conditionFr : weather.conditionEn}</span>
+          </div>
+          <span className="font-mono text-[11px] text-white/70">
+            Antananarivo
+          </span>
+        </div>
+      )}
+
+      <div className="relative z-10 bg-white/95 backdrop-blur-xl border border-white/60 rounded-t-3xl sm:rounded-[28px] max-w-md w-full p-6 sm:p-8 shadow-[0_24px_80px_-16px_rgba(9,9,11,0.5)] space-y-5 max-h-[92vh] overflow-y-auto text-zinc-900">
         <div className="w-10 h-1.5 bg-zinc-300 rounded-full mx-auto sm:hidden" />
 
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="w-7 h-7 rounded-lg bg-zinc-900 text-white font-mono text-xs font-bold flex items-center justify-center relative shrink-0">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-zinc-900 text-white font-mono text-xs font-bold flex items-center justify-center shrink-0">
                 P
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 absolute -top-0.5 -right-0.5" />
               </span>
               <h2
                 id="auth-modal-title"

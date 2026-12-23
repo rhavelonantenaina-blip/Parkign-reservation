@@ -32,6 +32,7 @@ import { useBackofficeAuth } from './hooks/useBackofficeAuth';
 import { useParkingData } from './hooks/useParkingData';
 import { useDriverPrefs } from './hooks/useDriverPrefs';
 import { useSmsReminderScheduler } from './hooks/useSmsReminderScheduler';
+import { useAntananarivoWeather } from './hooks/useAntananarivoWeather';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GarageMapView } from './components/GarageMapView';
 import { SpotGridView } from './components/SpotGridView';
@@ -42,6 +43,7 @@ import { MobileDriverDrawer } from './components/MobileDriverDrawer';
 import { BackofficePortal } from './components/BackofficePortal';
 import { AuthModal, AuthModalMode } from './components/AuthModal';
 import { LiveRouteNavigationModal } from './components/LiveRouteNavigationModal';
+import { ClientSupportWidget } from './components/ClientSupportWidget';
 
 function readBackofficeRouteFlag(): boolean {
   if (typeof window === 'undefined') return false;
@@ -55,6 +57,7 @@ function readBackofficeRouteFlag(): boolean {
 type PendingPostAuthAction =
   | null
   | { type: 'grid'; garage: ParkingGarage }
+  | { type: 'spot'; garage: ParkingGarage; spotNumber: number }
   | { type: 'payment' };
 
 function ParkGridApp() {
@@ -80,6 +83,7 @@ function ParkGridApp() {
   });
   const [pendingAfterAuth, setPendingAfterAuth] =
     useState<PendingPostAuthAction>(null);
+  const [pendingSpotNumber, setPendingSpotNumber] = useState<number | null>(null);
 
   useEffect(() => {
     const onHashOrPop = () => setIsBackofficeRoute(readBackofficeRouteFlag());
@@ -144,12 +148,19 @@ function ParkGridApp() {
     activeLocks,
     cloudReservations,
     guestReservations,
+    reservationsLoading,
+    reservationsError,
+    locksError,
+    cartSyncNotice,
     setInspectWindow,
     setCart,
     selectGarage,
     changeDate,
     refreshGuestReservations,
+    dismissCartSyncNotice,
+    retrySync,
     handlePaymentSuccess,
+    applyReservationUpdate,
   } = useParkingData(authReady, user);
 
   const {
@@ -161,6 +172,9 @@ function ParkGridApp() {
     needsEmailVerification,
     staffError,
     staffAccounts,
+    clientProfiles,
+    clientProfilesLoading,
+    clientProfilesError,
     allReservations: allBackofficeReservations,
     auditLogs,
     refreshIdentity,
@@ -173,6 +187,13 @@ function ParkGridApp() {
     updatePreferredChannel,
     updateSmsPreference,
   } = useDriverPrefs();
+
+  const {
+    weather,
+    loading: weatherLoading,
+    error: weatherError,
+    refresh: refreshWeather,
+  } = useAntananarivoWeather(selectedGarage.latitude, selectedGarage.longitude);
 
   useEffect(() => {
     if (!user?.uid || prefs.smsPhone) return;
@@ -188,6 +209,15 @@ function ParkGridApp() {
   }, [user?.uid, prefs.smsPhone, prefs.smsReminderDefault, updateSmsPreference]);
 
   const allReservations = user ? cloudReservations : guestReservations;
+  const activeReservationCount = allReservations.filter(
+    (r) => r.status === 'active',
+  ).length;
+  const syncedActivePass = activePass
+    ? allReservations.find((r) => r.id === activePass.id) ?? activePass
+    : null;
+  const syncedActiveNavigation = activeNavigation
+    ? allReservations.find((r) => r.id === activeNavigation.id) ?? activeNavigation
+    : null;
 
   const { dueAlerts, dismissAlert } = useSmsReminderScheduler({
     reservations: allReservations,
@@ -220,6 +250,10 @@ function ParkGridApp() {
     setAuthModal((prev) => ({ ...prev, open: false }));
     if (nextAction?.type === 'payment') {
       setShowPayment(true);
+    } else if (nextAction?.type === 'spot') {
+      selectGarage(nextAction.garage);
+      setPendingSpotNumber(nextAction.spotNumber);
+      setActiveTab('grid');
     } else if (nextAction?.type === 'grid') {
       selectGarage(nextAction.garage);
       setActiveTab('grid');
@@ -263,6 +297,9 @@ function ParkGridApp() {
         allGarages={allGarages}
         cloudGarages={cloudGarages}
         staffAccounts={staffAccounts}
+        clientProfiles={clientProfiles}
+        clientProfilesLoading={clientProfilesLoading}
+        clientProfilesError={clientProfilesError}
         allReservations={allBackofficeReservations}
         auditLogs={auditLogs}
         onSignInGoogle={signIn}
@@ -340,9 +377,8 @@ function ParkGridApp() {
               onClick={() => setActiveTab('map')}
               className="flex items-center gap-2.5 text-lg font-display font-bold tracking-tight text-zinc-900 whitespace-nowrap shrink-0 min-h-[40px]"
             >
-              <span className="w-8 h-8 rounded-xl bg-zinc-900 text-white font-mono text-sm font-bold flex items-center justify-center relative">
+              <span className="w-8 h-8 rounded-xl bg-zinc-900 text-white font-mono text-sm font-bold flex items-center justify-center">
                 P
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 absolute -top-0.5 -right-0.5" />
               </span>
               <span>{t.brand}</span>
             </button>
@@ -374,13 +410,18 @@ function ParkGridApp() {
             <button
               type="button"
               onClick={() => setActiveTab('reservations')}
-              className={`whitespace-nowrap shrink-0 py-1.5 transition-colors hover:text-zinc-900 ${
+              className={`whitespace-nowrap shrink-0 py-1.5 inline-flex items-center gap-1.5 transition-colors hover:text-zinc-900 ${
                 activeTab === 'reservations'
                   ? 'text-zinc-900 font-semibold underline underline-offset-8 decoration-2 decoration-zinc-900'
                   : ''
               }`}
             >
-              {t.navReservations}
+              <span>{t.navReservations}</span>
+              {activeReservationCount > 0 && (
+                <span className="font-mono tabular-nums text-[11px] font-bold px-1.5 py-0.5 rounded bg-lime-300 text-zinc-950 leading-none">
+                  {activeReservationCount}
+                </span>
+              )}
             </button>
           </nav>
 
@@ -613,6 +654,10 @@ function ParkGridApp() {
               onOpenReservations={() => setActiveTab('reservations')}
               onOpenPass={(res) => setActivePass(res)}
               onStartNavigation={(res) => setActiveNavigation(res)}
+              weather={weather}
+              weatherLoading={weatherLoading}
+              weatherError={weatherError}
+              onRefreshWeather={refreshWeather}
             />
           )}
 
@@ -628,13 +673,29 @@ function ParkGridApp() {
               inspectWindow={inspectWindow}
               onChangeInspectWindow={setInspectWindow}
               activeLocks={activeLocks}
+              locksError={locksError}
+              cartSyncNotice={cartSyncNotice}
+              onDismissCartNotice={dismissCartSyncNotice}
+              onRetrySync={retrySync}
+              initialSpotToOpen={pendingSpotNumber}
+              onConsumeInitialSpot={() => setPendingSpotNumber(null)}
               cart={cart}
               onUpdateCart={setCart}
               onProceedPayment={handleRequestOpenPayment}
-              onOpenAuth={(mode, bookingCtx) =>
-                openAuthModal(mode, Boolean(bookingCtx))
-              }
+              onOpenAuth={(mode, bookingCtx, spotNumber) => {
+                if (spotNumber !== undefined) {
+                  setPendingAfterAuth({
+                    type: 'spot',
+                    garage: selectedGarage,
+                    spotNumber,
+                  });
+                }
+                openAuthModal(mode, Boolean(bookingCtx));
+              }}
               onBackToMap={() => setActiveTab('map')}
+              weather={weather}
+              weatherLoading={weatherLoading}
+              onRefreshWeather={refreshWeather}
             />
           )}
 
@@ -645,6 +706,10 @@ function ParkGridApp() {
               user={user}
               cloudReservations={cloudReservations}
               guestReservations={guestReservations}
+              reservationsLoading={reservationsLoading}
+              reservationsError={reservationsError}
+              onRetrySync={retrySync}
+              onReservationUpdated={applyReservationUpdate}
               onOpenAuth={(mode) => openAuthModal(mode, false)}
               onOpenPass={(res) => setActivePass(res)}
               onStartNavigation={(res) => setActiveNavigation(res)}
@@ -762,7 +827,9 @@ function ParkGridApp() {
           onSuccess={handlePaymentSuccess}
           onOpenPass={(receipt) => setActivePass(receipt)}
           onStartNavigation={(receipt) => setActiveNavigation(receipt)}
+          onViewReservations={() => setActiveTab('reservations')}
           onClose={() => setShowPayment(false)}
+          weather={weather}
         />
       )}
 
@@ -772,6 +839,7 @@ function ParkGridApp() {
         bookingRequiredContext={authModal.bookingContext}
         lang={lang}
         signingIn={signingIn}
+        weather={weather}
         onClose={closeAuthModal}
         onSignInGoogle={signIn}
         onSignInEmail={signInWithEmail}
@@ -780,11 +848,11 @@ function ParkGridApp() {
         onAuthenticated={handleAuthCompleted}
       />
 
-      {activePass && (
+      {syncedActivePass && (
         <AccessPassModal
           lang={lang}
           garages={garages}
-          reservation={activePass}
+          reservation={syncedActivePass}
           vehicleType={prefs.vehicleType}
           plateNumber={prefs.plateNumber}
           onStartNavigation={(res) => setActiveNavigation(res)}
@@ -792,11 +860,11 @@ function ParkGridApp() {
         />
       )}
 
-      {activeNavigation && (
+      {syncedActiveNavigation && (
         <LiveRouteNavigationModal
           lang={lang}
           garages={garages}
-          reservation={activeNavigation}
+          reservation={syncedActiveNavigation}
           onOpenPass={(res) => setActivePass(res)}
           onClose={() => setActiveNavigation(null)}
         />
@@ -814,6 +882,14 @@ function ParkGridApp() {
         onOpenAuth={(mode) => openAuthModal(mode, false)}
         onSignOut={signOut}
         onUpdateVehicle={updateVehicle}
+      />
+
+      <ClientSupportWidget
+        lang={lang}
+        garages={garages}
+        isAuthenticated={Boolean(user)}
+        onNavigateTab={setActiveTab}
+        onOpenAuth={(mode) => openAuthModal(mode, false)}
       />
     </div>
   );

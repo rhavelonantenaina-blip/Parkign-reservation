@@ -7,7 +7,31 @@ export function loadGuestReservations(): ReservationRecord[] {
     const raw = localStorage.getItem(GUEST_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as ReservationRecord[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is ReservationRecord => Boolean(item && typeof item === 'object'))
+      .map((item) => ({
+        ...item,
+        id: String(item.id || item.confirmationCode || Math.random()),
+        confirmationCode: String(item.confirmationCode || 'PRK-LOCAL'),
+        garageId: String(item.garageId || ''),
+        garageName: String(item.garageName || 'Parking ParkGrid'),
+        reservationDate: String(item.reservationDate || ''),
+        spots: Array.isArray(item.spots) ? item.spots : [],
+        totalHours: Number(item.totalHours) || 1,
+        totalAmount: Number(item.totalAmount) || 0,
+        status:
+          item.status === 'cancelled' || item.status === 'completed'
+            ? item.status
+            : 'active',
+        paymentSummary: {
+          cardholderName: item.paymentSummary?.cardholderName || 'Client ParkGrid',
+          last4: item.paymentSummary?.last4 || '0000',
+          expiry: item.paymentSummary?.expiry || '1229',
+          receiptEmail: item.paymentSummary?.receiptEmail || '',
+        },
+        isGuest: true,
+      }));
   } catch {
     return [];
   }

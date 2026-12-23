@@ -49,3 +49,78 @@
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+@keyframes weatherCloudDriftSlow {
+  0% {
+    transform: translate3d(-4%, 0, 0);
+  }
+  50% {
+    transform: translate3d(4%, 6px, 0);
+  }
+  100% {
+    transform: translate3d(-4%, 0, 0);
+  }
+}
+
+@keyframes weatherCloudDriftReverse {
+  0% {
+    transform: translate3d(5%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-5%, -4px, 0);
+  }
+  100% {
+    transform: translate3d(5%, 0, 0);
+  }
+}
+
+@keyframes weatherRainFall {
+  0% {
+    transform: translate3d(8px, -12%, 0);
+  }
+  100% {
+    transform: translate3d(-14px, 108%, 0);
+  }
+}
+
+@keyframes weatherSolarBreath {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.96;
+  }
+}
+
+.weather-cloud-slow {
+  animation: weatherCloudDriftSlow 26s ease-in-out infinite;
+}
+
+.weather-cloud-reverse {
+  animation: weatherCloudDriftReverse 34s ease-in-out infinite;
+}
+
+.weather-rain-layer {
+  animation: weatherRainFall 1.35s linear infinite;
+}
+
+.weather-rain-layer-slow {
+  animation: weatherRainFall 1.95s linear infinite;
+}
+
+.weather-solar-glow {
+  animation: weatherSolarBreath 12s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .weather-cloud-slow,
+  .weather-cloud-reverse,
+  .weather-rain-layer,
+  .weather-rain-layer-slow,
+  .weather-solar-glow {
+    animation: none !important;
+  }
+}

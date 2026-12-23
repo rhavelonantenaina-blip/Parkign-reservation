@@ -5,9 +5,11 @@ export * from './domain/scheduling';
 export * from './domain/occupancyAnalytics';
 export * from './domain/validation';
 export {
+  buildLockId,
   subscribeGarageSpotLocks,
 } from './repositories/spotLockRepository';
 export {
+  compareReservationsDesc,
   subscribeUserReservations,
   subscribeAllReservations,
   updateBackofficeReservationStatus,
@@ -50,6 +52,7 @@ export {
 } from './repositories/driverPrefsRepository';
 export {
   fetchUserPhoneNumber,
+  subscribeClientProfiles,
 } from './repositories/userRepository';
 export {
   subscribeAuthState,
@@ -78,3 +81,24 @@ export {
   type WeatherTelemetry,
   type RoadConditionLevel,
 } from './services/weatherService';
+export {
+  askBackofficeGeminiAssistant,
+  type BackofficeAiTopic,
+  type BackofficeAiTurn,
+  type BackofficeAiMetricsContext,
+  type AskBackofficeGeminiParams,
+  type AskBackofficeGeminiResult,
+} from './services/backofficeAiService';
+export {
+  buildOfficialReceiptsPdf,
+  downloadOfficialReceiptsPdf,
+  type OfficialReceiptPdfInput,
+  type GeneratedPdfPayload,
+} from './services/receiptPdfService';
+export {
+  sendOfficialReceiptsByEmail,
+  type SendReceiptsEmailParams,
+  type SendReceiptsEmailResult,
+} from './services/receiptEmailService';
+
+

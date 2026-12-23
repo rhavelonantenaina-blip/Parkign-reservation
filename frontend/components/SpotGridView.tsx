@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   Check,
   Clock,
   Lock,
   LogIn,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   UserPlus,
@@ -16,8 +18,10 @@ import {
   computeCartTotals,
   formatAriary,
   GARAGES,
+  getCurrentHalfHourSlot,
   getTodayDateString,
   hasSpotConflict,
+  isBookingWindowPast,
   Lang,
   MAX_SIMULTANEOUS_SPOTS,
   ParkingGarage,
@@ -25,8 +29,10 @@ import {
   SpotLockRecord,
   SpotSelection,
   TOTAL_SPOTS_PER_GARAGE,
+  WeatherTelemetry,
 } from '@backend';
 import { getCopy } from '../i18n/translations';
+import { SpotWeatherCanvas, WeatherBackdropLayer } from './WeatherBackdrop';
 
 interface SpotGridViewProps {
   lang: Lang;
@@ -39,11 +45,24 @@ interface SpotGridViewProps {
   inspectWindow: { startSlot: number; endSlot: number };
   onChangeInspectWindow: (next: { startSlot: number; endSlot: number }) => void;
   activeLocks: SpotLockRecord[];
+  locksError?: string | null;
+  cartSyncNotice?: string | null;
+  onDismissCartNotice?: () => void;
+  onRetrySync?: () => void;
+  initialSpotToOpen?: number | null;
+  onConsumeInitialSpot?: () => void;
   cart: SpotSelection[];
   onUpdateCart: (next: SpotSelection[]) => void;
   onProceedPayment: () => void;
-  onOpenAuth: (mode: 'login' | 'signup', bookingContext?: boolean) => void;
+  onOpenAuth: (
+    mode: 'login' | 'signup',
+    bookingContext?: boolean,
+    spotNumber?: number,
+  ) => void;
   onBackToMap: () => void;
+  weather?: WeatherTelemetry | null;
+  weatherLoading?: boolean;
+  onRefreshWeather?: () => void;
 }
 
 const SLOT_INDICES = Array.from({ length: 48 }, (_, i) => i);
@@ -93,43 +112,124 @@ export function SpotGridView({
   inspectWindow,
   onChangeInspectWindow,
   activeLocks,
+  locksError = null,
+  cartSyncNotice = null,
+  onDismissCartNotice,
+  onRetrySync,
+  initialSpotToOpen = null,
+  onConsumeInitialSpot,
   cart,
   onUpdateCart,
   onProceedPayment,
   onOpenAuth,
   onBackToMap,
+  weather = null,
+  weatherLoading = false,
+  onRefreshWeather,
 }: SpotGridViewProps) {
   const t = getCopy(lang);
   const isFr = lang === 'fr';
   const inspectStart = inspectWindow.startSlot;
   const inspectEnd = inspectWindow.endSlot;
+  const isMaintenance = (garage.status ?? 'active') === 'maintenance';
 
   const [editingSpot, setEditingSpot] = useState<number | null>(null);
-  const [modalStart, setModalStart] = useState<number>(18);
-  const [modalEnd, setModalEnd] = useState<number>(24);
+  const [modalStart, setModalStart] = useState<number>(inspectStart);
+  const [modalEnd, setModalEnd] = useState<number>(inspectEnd);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
 
   const todayStr = getTodayDateString();
+  const isToday = reservationDate === todayStr;
+  const minStartSlotToday = isToday ? getCurrentHalfHourSlot() : 0;
+
+  const totalSpots = garage.totalSpots || TOTAL_SPOTS_PER_GARAGE;
   const spots = useMemo(
-    () => Array.from({ length: TOTAL_SPOTS_PER_GARAGE }, (_, i) => i + 1),
-    [],
+    () => Array.from({ length: totalSpots }, (_, i) => i + 1),
+    [totalSpots],
   );
 
   const openSpotCount = useMemo(() => {
+    if (isMaintenance) return 0;
     return spots.filter(
       (num) => !hasSpotConflict(activeLocks, num, inspectStart, inspectEnd),
     ).length;
-  }, [spots, activeLocks, inspectStart, inspectEnd]);
+  }, [spots, activeLocks, inspectStart, inspectEnd, isMaintenance]);
 
   const { totalHours, subtotal, serviceFee, totalAmount } = useMemo(
     () => computeCartTotals(cart, garage.hourlyRate),
     [cart, garage.hourlyRate],
   );
 
+  const computeDefaultModalRange = (existing?: SpotSelection) => {
+    if (existing) {
+      return { start: existing.startSlot, end: existing.endSlot };
+    }
+    const baseStart = isToday
+      ? Math.min(46, Math.max(inspectStart, minStartSlotToday))
+      : inspectStart;
+    const baseEnd = Math.min(
+      47,
+      Math.max(baseStart + 1, inspectEnd > baseStart ? inspectEnd : baseStart + 2),
+    );
+    return { start: baseStart, end: baseEnd };
+  };
+
+  useEffect(() => {
+    if (!user || initialSpotToOpen === null) return;
+    if (isMaintenance) {
+      setFeedbackError(
+        isFr
+          ? `${garage.name} est temporairement en maintenance.`
+          : `${garage.name} is temporarily under maintenance.`,
+      );
+      onConsumeInitialSpot?.();
+      return;
+    }
+
+    const alreadyInCart = cart.find((item) => item.spotNumber === initialSpotToOpen);
+    if (!alreadyInCart && cart.length >= MAX_SIMULTANEOUS_SPOTS) {
+      setFeedbackError(t.maxLimitError);
+      onConsumeInitialSpot?.();
+      return;
+    }
+
+    const { start, end } = computeDefaultModalRange(alreadyInCart);
+    if (!alreadyInCart && hasSpotConflict(activeLocks, initialSpotToOpen, start, end)) {
+      setFeedbackError(t.conflictError);
+      onConsumeInitialSpot?.();
+      return;
+    }
+
+    setEditingSpot(initialSpotToOpen);
+    setModalStart(start);
+    setModalEnd(end);
+    setFeedbackError(null);
+    onConsumeInitialSpot?.();
+  }, [
+    user,
+    initialSpotToOpen,
+    isMaintenance,
+    garage.name,
+    isFr,
+    cart,
+    activeLocks,
+    t.maxLimitError,
+    t.conflictError,
+    onConsumeInitialSpot,
+  ]);
+
   const handleOpenSpotModal = (spotNumber: number) => {
     setFeedbackError(null);
+    if (isMaintenance) {
+      setFeedbackError(
+        isFr
+          ? `${garage.name} est temporairement fermé pour maintenance.`
+          : `${garage.name} is temporarily closed for maintenance.`,
+      );
+      return;
+    }
     if (!user) {
-      onOpenAuth('login', true);
+      onOpenAuth('login', true, spotNumber);
       return;
     }
     const alreadyInCart = cart.find((item) => item.spotNumber === spotNumber);
@@ -137,15 +237,32 @@ export function SpotGridView({
       setFeedbackError(t.maxLimitError);
       return;
     }
+    const { start, end } = computeDefaultModalRange(alreadyInCart);
     setEditingSpot(spotNumber);
-    setModalStart(alreadyInCart ? alreadyInCart.startSlot : inspectStart);
-    setModalEnd(alreadyInCart ? alreadyInCart.endSlot : inspectEnd);
+    setModalStart(start);
+    setModalEnd(end);
   };
 
   const handleConfirmSpot = () => {
     if (editingSpot === null) return;
+    if (isMaintenance) {
+      setFeedbackError(
+        isFr
+          ? `${garage.name} est actuellement indisponible.`
+          : `${garage.name} is currently unavailable.`,
+      );
+      return;
+    }
     if (modalEnd <= modalStart) {
       setFeedbackError(t.invalidTimeError);
+      return;
+    }
+    if (reservationDate < todayStr || isBookingWindowPast(reservationDate, modalEnd)) {
+      setFeedbackError(
+        isFr
+          ? 'Ce créneau horaire est déjà passé. Choisissez une heure de fin à venir.'
+          : 'This time window has already ended. Please pick an upcoming end time.',
+      );
       return;
     }
     if (hasSpotConflict(activeLocks, editingSpot, modalStart, modalEnd)) {
@@ -209,19 +326,20 @@ export function SpotGridView({
       inspectStart,
       inspectEnd,
     );
+    const disabled = isMaintenance || (isLocked && !inCart);
 
     return (
       <button
         key={spotNum}
         type="button"
-        disabled={isLocked && !inCart}
+        disabled={disabled}
         onClick={() => handleOpenSpotModal(spotNum)}
         className={`h-[72px] rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition-all active:scale-[0.98] ${
           inCart
-            ? 'bg-zinc-900 border-zinc-900 text-white shadow-sm'
-            : isLocked
-              ? 'bg-zinc-100 border-zinc-200 text-zinc-400 cursor-not-allowed'
-              : 'bg-white border-dashed border-zinc-300 text-zinc-900 hover:border-solid hover:border-zinc-900 hover:bg-zinc-50'
+            ? 'bg-zinc-900 border-zinc-900 text-white shadow-md'
+            : isMaintenance || isLocked
+              ? 'bg-zinc-100/90 border-zinc-200 text-zinc-400 cursor-not-allowed'
+              : 'bg-white border-dashed border-zinc-300 text-zinc-900 hover:border-solid hover:border-zinc-900 hover:bg-zinc-50 hover:shadow-xs'
         }`}
       >
         <div className="text-left min-w-0">
@@ -232,6 +350,11 @@ export function SpotGridView({
             <div className="inline-flex items-center gap-1 text-[11px] font-medium text-lime-300 mt-0.5">
               <Check className="w-3 h-3 shrink-0" />
               <span>{slotToLabel(inCart.startSlot, isFr)}</span>
+            </div>
+          ) : isMaintenance ? (
+            <div className="inline-flex items-center gap-1 text-[11px] font-medium text-red-600 mt-0.5">
+              <Lock className="w-3 h-3 shrink-0" />
+              <span>{isFr ? 'Maintenance' : 'Maintenance'}</span>
             </div>
           ) : isLocked ? (
             <div className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 mt-0.5">
@@ -247,7 +370,7 @@ export function SpotGridView({
 
         {inCart ? (
           <TopDownCarGraphic variant="selected" />
-        ) : isLocked ? (
+        ) : isLocked || isMaintenance ? (
           <TopDownCarGraphic variant="locked" />
         ) : (
           <span className="font-mono tabular-nums text-[11px] font-semibold text-zinc-600">
@@ -259,9 +382,17 @@ export function SpotGridView({
   };
 
   return (
-    <section className="space-y-5">
-      <div className="bg-white rounded-[24px] border border-zinc-200/80 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
-        <div className="space-y-1.5">
+    <SpotWeatherCanvas
+      lang={lang}
+      weather={weather}
+      weatherLoading={weatherLoading}
+      onRefreshWeather={onRefreshWeather}
+      garageName={garage.name}
+      isCoveredGarage={garage.covered}
+    >
+      <section className="space-y-5">
+        <div className="bg-white/92 backdrop-blur-md rounded-[22px] border border-white/70 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
+          <div className="space-y-1.5">
           <button
             type="button"
             onClick={onBackToMap}
@@ -285,8 +416,12 @@ export function SpotGridView({
               {formatAriary(garage.hourlyRate)}/h
             </span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-emerald-700 font-semibold">
-              {openSpotCount}/{TOTAL_SPOTS_PER_GARAGE} {t.spotsAvailableNow}
+            <span
+              className={`font-mono tabular-nums font-semibold ${
+                isMaintenance ? 'text-red-600' : 'text-emerald-700'
+              }`}
+            >
+              {openSpotCount}/{totalSpots} {t.spotsAvailableNow}
             </span>
           </div>
         </div>
@@ -310,7 +445,66 @@ export function SpotGridView({
         </label>
       </div>
 
-      <div className="bg-white border border-zinc-200/80 rounded-[24px] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+      {isMaintenance && (
+        <div
+          role="alert"
+          className="bg-red-50 border border-red-200 text-red-900 px-4 py-3.5 rounded-2xl text-xs font-medium flex items-center gap-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+          <span>
+            {isFr
+              ? `${garage.name} est actuellement fermé pour maintenance. Sélectionnez un autre parking disponible.`
+              : `${garage.name} is currently closed for maintenance. Please choose another parking site.`}
+          </span>
+        </div>
+      )}
+
+      {locksError && (
+        <div
+          role="alert"
+          className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-2xl text-xs font-medium flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span className="truncate">
+              {isFr
+                ? 'Synchronisation temps réel interrompue. Veuillez actualiser les disponibilités.'
+                : 'Live availability sync interrupted. Please refresh spot availability.'}
+            </span>
+          </div>
+          {onRetrySync && (
+            <button
+              type="button"
+              onClick={onRetrySync}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100 shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{isFr ? 'Actualiser' : 'Retry'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {cartSyncNotice && (
+        <div
+          role="status"
+          className="bg-amber-50 border border-amber-200 text-amber-950 px-4 py-3 rounded-2xl text-xs font-medium flex items-center justify-between gap-3"
+        >
+          <span>{cartSyncNotice}</span>
+          {onDismissCartNotice && (
+            <button
+              type="button"
+              onClick={onDismissCartNotice}
+              aria-label={t.cancel}
+              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg hover:bg-amber-100 text-amber-800 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="bg-white/92 backdrop-blur-md border border-white/70 rounded-[22px] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-4">
           <label className="flex items-center gap-2 text-xs font-medium text-zinc-700">
             <Calendar className="w-4 h-4 text-zinc-700" />
@@ -319,7 +513,11 @@ export function SpotGridView({
               type="date"
               min={todayStr}
               value={reservationDate}
-              onChange={(e) => onChangeDate(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value) {
+                  onChangeDate(e.target.value >= todayStr ? e.target.value : todayStr);
+                }
+              }}
               className="ml-1 px-3 py-2 min-h-[40px] text-xs font-mono border border-zinc-200 rounded-xl text-zinc-900 bg-[#f6f6f4] focus:outline-none focus:border-zinc-900"
             />
           </label>
@@ -395,7 +593,7 @@ export function SpotGridView({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8 bg-white border border-zinc-200/80 rounded-[24px] p-5 sm:p-6 space-y-6 shadow-xs">
+        <div className="lg:col-span-8 bg-white/93 backdrop-blur-md border border-white/70 rounded-[22px] p-5 sm:p-6 space-y-6 shadow-sm">
           {aisles.map((aisle) => (
             <div key={aisle.code} className="space-y-3">
               <div className="flex items-center justify-between text-xs font-semibold text-zinc-800">
@@ -428,7 +626,7 @@ export function SpotGridView({
           ))}
         </div>
 
-        <aside className="lg:col-span-4 bg-white border border-zinc-200/80 rounded-[24px] p-5 sm:p-6 space-y-4 shadow-xs lg:sticky lg:top-24">
+        <aside className="lg:col-span-4 bg-white/95 backdrop-blur-md border border-white/70 rounded-[22px] p-5 sm:p-6 space-y-4 shadow-sm lg:sticky lg:top-24">
           <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
             <div>
               <h2 className="font-display text-base font-semibold text-zinc-900">
@@ -535,7 +733,7 @@ export function SpotGridView({
 
           <button
             type="button"
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || isMaintenance}
             onClick={onProceedPayment}
             className="w-full min-h-[48px] py-3 px-4 text-sm font-semibold text-white bg-zinc-900 hover:bg-zinc-800 active:scale-[0.99] disabled:bg-zinc-200 disabled:text-zinc-400 rounded-full transition-all whitespace-nowrap"
           >
@@ -559,11 +757,18 @@ export function SpotGridView({
 
       {editingSpot !== null && (
         <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          className="fixed inset-0 z-[1200] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto"
           role="dialog"
           aria-modal="true"
         >
-          <div className="bg-white border border-zinc-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-6 space-y-5 shadow-2xl">
+          <WeatherBackdropLayer
+            weather={weather}
+            variant="modal"
+            lang={lang}
+            cityLabel={garage.name}
+            showSkyBadge
+          />
+          <div className="relative z-10 bg-white/95 backdrop-blur-xl border border-white/60 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-6 space-y-5 shadow-[0_24px_80px_-16px_rgba(9,9,11,0.5)]">
             <div className="w-10 h-1.5 bg-zinc-300 rounded-full mx-auto sm:hidden" />
 
             <div className="flex items-center justify-between">
@@ -583,6 +788,15 @@ export function SpotGridView({
               {garage.name} · {reservationDate} · {formatAriary(garage.hourlyRate)}/h
             </div>
 
+            {feedbackError && (
+              <div
+                role="alert"
+                className="bg-red-50 border border-red-200 text-red-800 px-3.5 py-2.5 rounded-xl text-xs font-medium"
+              >
+                {feedbackError}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-4">
               <label className="block space-y-1.5 text-xs font-medium text-zinc-700">
                 <span>{t.startTime}</span>
@@ -592,14 +806,17 @@ export function SpotGridView({
                     const val = Number(e.target.value);
                     setModalStart(val);
                     if (modalEnd <= val) setModalEnd(Math.min(47, val + 1));
+                    setFeedbackError(null);
                   }}
                   className="w-full px-3 py-2.5 min-h-[44px] font-mono text-xs border border-zinc-200 rounded-xl bg-[#f6f6f4] text-zinc-900 focus:outline-none focus:border-zinc-900"
                 >
-                  {SLOT_INDICES.slice(0, 47).map((idx) => (
-                    <option key={idx} value={idx}>
-                      {slotToLabel(idx, isFr)}
-                    </option>
-                  ))}
+                  {SLOT_INDICES.slice(0, 47)
+                    .filter((idx) => !isToday || idx >= minStartSlotToday || idx === modalStart)
+                    .map((idx) => (
+                      <option key={idx} value={idx}>
+                        {slotToLabel(idx, isFr)}
+                      </option>
+                    ))}
                 </select>
               </label>
 
@@ -607,7 +824,10 @@ export function SpotGridView({
                 <span>{t.endTime}</span>
                 <select
                   value={modalEnd}
-                  onChange={(e) => setModalEnd(Number(e.target.value))}
+                  onChange={(e) => {
+                    setModalEnd(Number(e.target.value));
+                    setFeedbackError(null);
+                  }}
                   className="w-full px-3 py-2.5 min-h-[44px] font-mono text-xs border border-zinc-200 rounded-xl bg-[#f6f6f4] text-zinc-900 focus:outline-none focus:border-zinc-900"
                 >
                   {SLOT_INDICES.slice(modalStart + 1).map((idx) => (
@@ -653,5 +873,6 @@ export function SpotGridView({
         </div>
       )}
     </section>
+    </SpotWeatherCanvas>
   );
 }

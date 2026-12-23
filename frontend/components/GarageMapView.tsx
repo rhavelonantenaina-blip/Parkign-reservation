@@ -49,13 +49,13 @@ import {
   SpotSelection,
   TOTAL_SPOTS_PER_GARAGE,
   VehicleCategory,
+  WeatherTelemetry,
 } from '@backend';
 import {
   FACILITY_PARKING_IMAGE,
   VEHICLE_MEDIA_LIST,
   VEHICLE_MEDIA_MAP,
 } from '../constants/vehicleMedia';
-import { useAntananarivoWeather } from '../hooks/useAntananarivoWeather';
 import { MAP_TILE_OPTIONS, MAP_TILE_URL } from '../constants/mapConfig';
 import { OccupancyStatsChart } from './OccupancyStatsChart';
 import { VehiclePhoto } from './VehiclePhoto';
@@ -83,6 +83,10 @@ interface GarageMapViewProps {
   onOpenReservations: () => void;
   onOpenPass: (reservation: ReservationRecord) => void;
   onStartNavigation?: (reservation: ReservationRecord) => void;
+  weather?: WeatherTelemetry | null;
+  weatherLoading?: boolean;
+  weatherError?: string | null;
+  onRefreshWeather?: () => void;
 }
 
 const CATEGORY_OPTIONS: Array<{
@@ -159,6 +163,10 @@ export function GarageMapView({
   onOpenReservations,
   onOpenPass,
   onStartNavigation,
+  weather = null,
+  weatherLoading = false,
+  weatherError = null,
+  onRefreshWeather,
 }: GarageMapViewProps) {
   const rateBounds = useMemo(() => computeGarageRateBounds(garages), [garages]);
   const sliderMinRate = rateBounds.minRate;
@@ -190,13 +198,9 @@ export function GarageMapView({
 
   const todayStr = getTodayDateString();
   const isFr = lang === 'fr';
-
-  const {
-    weather,
-    loading: weatherLoading,
-    error: weatherError,
-    refresh: refreshWeather,
-  } = useAntananarivoWeather(selectedGarage.latitude, selectedGarage.longitude);
+  const refreshWeather = () => {
+    onRefreshWeather?.();
+  };
 
   const hasActiveFilter =
     categoryFilter !== 'all' ||
@@ -467,22 +471,20 @@ export function GarageMapView({
       {/* 1. Brickwise-Inspired Centered Editorial Header + Floating Capsule Search & Budget Bar */}
       <div className="pt-2 pb-1 text-center space-y-4">
         <div className="space-y-2.5 max-w-3xl mx-auto">
-          <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-zinc-900 leading-[1.1] text-balance">
+          <h1 className="font-display text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-zinc-900 leading-[1.12] text-balance">
             {isFr ? (
               <>
-                Stationnez facilement{' '}
-                <span className="inline-flex items-center align-middle mx-1 px-2.5 py-1 rounded-full bg-zinc-900 text-lime-300 font-mono text-sm font-bold">
-                  101
-                </span>{' '}
-                à Antananarivo
+                Stationnez facilement à{' '}
+                <span className="underline decoration-lime-400 decoration-[3px] underline-offset-4">
+                  Antananarivo 101
+                </span>
               </>
             ) : (
               <>
-                Park seamlessly{' '}
-                <span className="inline-flex items-center align-middle mx-1 px-2.5 py-1 rounded-full bg-zinc-900 text-lime-300 font-mono text-sm font-bold">
-                  101
-                </span>{' '}
-                in Antananarivo
+                Park seamlessly in{' '}
+                <span className="underline decoration-lime-400 decoration-[3px] underline-offset-4">
+                  Antananarivo 101
+                </span>
               </>
             )}
           </h1>
@@ -838,7 +840,7 @@ export function GarageMapView({
         </div>
 
         {/* Right Full-Height Interactive Map + Floating Weather & Active Garage Dock */}
-        <div className="lg:col-span-8 relative min-h-[460px] sm:min-h-[540px] lg:min-h-[640px] bg-[#ecece8]">
+        <div className="lg:col-span-8 relative isolate z-0 min-h-[460px] sm:min-h-[540px] lg:min-h-[640px] bg-[#ecece8]">
           <div
             ref={mapContainerRef}
             className="w-full h-full min-h-[460px] sm:min-h-[540px] lg:min-h-[640px] relative"

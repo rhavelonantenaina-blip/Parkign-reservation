@@ -18,12 +18,59 @@ export function slotToLabel(slot: number, use24h = true): string {
   return `${hours12}:${minStr}${period}`;
 }
 
-export function getTodayDateString(): string {
-  const now = new Date();
+export function getTodayDateString(now = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function getCurrentHalfHourSlot(now = new Date()): number {
+  const totalMinutes = now.getHours() * 60 + now.getMinutes();
+  return Math.max(0, Math.min(46, Math.floor(totalMinutes / 30)));
+}
+
+export function getDefaultInspectWindow(
+  reservationDate: string,
+  now = new Date(),
+): { startSlot: number; endSlot: number } {
+  const today = getTodayDateString(now);
+  if (reservationDate === today) {
+    const currentSlot = getCurrentHalfHourSlot(now);
+    const startSlot = Math.min(45, currentSlot);
+    const endSlot = Math.min(47, Math.max(startSlot + 1, startSlot + 4));
+    return { startSlot, endSlot };
+  }
+  return { startSlot: 18, endSlot: 24 };
+}
+
+export function isBookingWindowPast(
+  reservationDate: string,
+  endSlot: number,
+  now = new Date(),
+): boolean {
+  const parsed = parseReservationDateParts(reservationDate);
+  if (!parsed) return false;
+  const { y, m, d } = parsed;
+  const endHour = Math.floor((endSlot * 30) / 60);
+  const endMin = (endSlot * 30) % 60;
+  const endMs = new Date(y, m - 1, d, endHour, endMin, 0, 0).getTime();
+  return endMs <= now.getTime();
+}
+
+function parseReservationDateParts(
+  reservationDate: string,
+): { y: number; m: number; d: number } | null {
+  if (typeof reservationDate !== 'string') return null;
+  const match = reservationDate.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) || m < 1 || m > 12 || d < 1 || d > 31) {
+    return null;
+  }
+  return { y, m, d };
 }
 
 export function slotsOverlap(
@@ -58,12 +105,15 @@ export function getCancellationEligibility(
   reservationDate: string,
   spots: SpotSelection[],
 ): { allowed: boolean; minutesUntilStart: number } {
-  if (!spots.length) return { allowed: false, minutesUntilStart: 0 };
-  const earliestSlot = Math.min(...spots.map((s) => s.startSlot));
-  const [y, m, d] = reservationDate.split('-').map(Number);
+  const safeSpots = Array.isArray(spots) ? spots : [];
+  if (!safeSpots.length) return { allowed: false, minutesUntilStart: 0 };
+  const parsed = parseReservationDateParts(reservationDate);
+  if (!parsed) return { allowed: false, minutesUntilStart: 0 };
+
+  const earliestSlot = Math.min(...safeSpots.map((s) => Number(s.startSlot) || 0));
   const hours = Math.floor((earliestSlot * 30) / 60);
   const mins = (earliestSlot * 30) % 60;
-  const startDate = new Date(y, m - 1, d, hours, mins, 0, 0);
+  const startDate = new Date(parsed.y, parsed.m - 1, parsed.d, hours, mins, 0, 0);
   const diffMs = startDate.getTime() - Date.now();
   const minutesUntilStart = Math.floor(diffMs / 60000);
 
@@ -101,17 +151,26 @@ export function getReservationExpirationTiming(
   nowMs = Date.now(),
   use24h = true,
 ): ReservationExpirationTiming {
-  const [y, m, d] = reservationDate.split('-').map(Number);
-  const earliestSlot = spots.length ? Math.min(...spots.map((s) => s.startSlot)) : 0;
-  const latestEndSlot = spots.length ? Math.max(...spots.map((s) => s.endSlot)) : 1;
+  const parsed = parseReservationDateParts(reservationDate) ?? {
+    y: new Date(nowMs).getFullYear(),
+    m: new Date(nowMs).getMonth() + 1,
+    d: new Date(nowMs).getDate(),
+  };
+  const safeSpots = Array.isArray(spots) ? spots : [];
+  const earliestSlot = safeSpots.length
+    ? Math.min(...safeSpots.map((s) => Number(s.startSlot) || 0))
+    : 0;
+  const latestEndSlot = safeSpots.length
+    ? Math.max(...safeSpots.map((s) => Number(s.endSlot) || 1))
+    : 1;
 
   const startHour = Math.floor((earliestSlot * 30) / 60);
   const startMin = (earliestSlot * 30) % 60;
-  const startMs = new Date(y, m - 1, d, startHour, startMin, 0, 0).getTime();
+  const startMs = new Date(parsed.y, parsed.m - 1, parsed.d, startHour, startMin, 0, 0).getTime();
 
   const endHour = Math.floor((latestEndSlot * 30) / 60);
   const endMin = (latestEndSlot * 30) % 60;
-  const endMs = new Date(y, m - 1, d, endHour, endMin, 0, 0).getTime();
+  const endMs = new Date(parsed.y, parsed.m - 1, parsed.d, endHour, endMin, 0, 0).getTime();
 
   const reminderAtMs = endMs - leadMinutes * 60_000;
   const reminderDate = new Date(reminderAtMs);
